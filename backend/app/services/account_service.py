@@ -1,0 +1,43 @@
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.ledger import FinancialAccount
+
+
+class AccountValidationError(Exception):
+    """Raised when a financial account is invalid."""
+    pass
+
+
+def get_active_account(
+    db: Session,
+    account_id: int,
+    currency: str,
+) -> FinancialAccount:
+    """
+    Retrieve and validate an active financial account.
+    """
+
+    statement = select(FinancialAccount).where(
+        FinancialAccount.id == account_id
+    )
+
+    account = db.execute(statement).scalar_one_or_none()
+
+    if account is None:
+        raise AccountValidationError(
+            f"Financial account {account_id} does not exist."
+        )
+
+    if account.status != "ACTIVE":
+        raise AccountValidationError(
+            f"Financial account {account_id} is not active."
+        )
+
+    if account.currency.strip().upper() != currency.strip().upper():
+        raise AccountValidationError(
+            f"Currency mismatch. Account currency: "
+            f"{account.currency}, requested currency: {currency}"
+        )
+
+    return account
