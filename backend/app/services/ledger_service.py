@@ -351,10 +351,14 @@ def post_transaction(
                 account_id,
             )
 
-            validate_sufficient_balance(
-                current_balance,
-                total_credit,
-            )
+            try:
+                validate_sufficient_balance(
+                    current_balance,
+                    total_credit,
+                )
+            except InsufficientBalanceError as exc:
+                exc.account_id = account_id
+                raise
 
         # ----------------------------------------------------
         # 6. Lock global hash-chain state

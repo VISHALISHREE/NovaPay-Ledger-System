@@ -9,7 +9,18 @@ if not DATABASE_URL:
         "DATABASE_URL is not set. See .env.example for the expected format."
     )
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# Each in-flight transaction request uses TWO connections (idempotency
+# bookkeeping + posting). The executor admits at most MAX_CONCURRENT_TRANSACTIONS
+# requests, so the pool must hold at least twice that to avoid starvation.
+POOL_SIZE = int(os.getenv("NOVAPAY_DB_POOL_SIZE", "20"))
+POOL_MAX_OVERFLOW = int(os.getenv("NOVAPAY_DB_POOL_OVERFLOW", "30"))
+
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    pool_size=POOL_SIZE,
+    max_overflow=POOL_MAX_OVERFLOW,
+)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 

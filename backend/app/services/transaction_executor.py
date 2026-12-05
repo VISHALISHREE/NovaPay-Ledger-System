@@ -1,0 +1,311 @@
+"""API-level transaction execution with per-user idempotency (spec A9).
+
+Protocol
+--------
+1. A bookkeeping session ("idem") INSERTs the (user, key) row and keeps that
+   transaction OPEN for the whole request. A concurrent duplicate's INSERT
+   blocks on the unique index until we commit, then sees the stored result.
+   If we crash, the row rolls back and the duplicate becomes the new owner.
+2. A SEPARATE work session builds and posts the journal through
+   ledger_service.post_transaction (which commits on its own).
+3. The idem row is set COMPLETED/FAILED and committed.
+
+The ledger key is "<user>:<client key>:g<generation>"; the existing global
+UNIQUE(journal_transactions.idempotency_key) is the backstop that prevents a
+duplicate posting even if step 3 never happens.
+"""
+
+import hashlib
+import json
+import logging
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from pydantic import ValidationError
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app import config
+from app.database import SessionLocal
+from app.errors import (
+    ApiError, bad_request, business_rule, idempotency_conflict,
+    insufficient_balance, validation_error,
+)
+from app.models.idempotency import IdempotencyKey
+from app.models.ledger import JournalTransaction, LedgerEntry
+from app.services.account_service import AccountValidationError, lock_accounts
+from app.services.balance_service import InsufficientBalanceError
+from app.services.ledger_service import (
+    IdempotencyConflictError, LedgerValidationError, post_transaction,
+)
+from app.services.transactions import get_handler
+
+ENDPOINT = "POST /api/v1/transactions"
+
+# Admission gate: bounds in-flight requests so the two-connections-per-request
+# design can never exhaust the DB pool (hold-and-wait starvation).
+_gate = threading.BoundedSemaphore(config.MAX_CONCURRENT_TRANSACTIONS)
+logger = logging.getLogger("novapay.transactions")
+
+
+@dataclass
+class Result:
+    status_code: int
+    body: dict
+    replayed: bool = False
+
+
+def canonical_hash(body: dict) -> str:
+    text = json.dumps(
+        {"endpoint": ENDPOINT, "body": body},
+        sort_keys=True, separators=(",", ":"), default=str,
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def translate(exc: Exception) -> ApiError | None:
+    """Map domain exceptions to API errors (None = unexpected)."""
+
+    if isinstance(exc, ApiError):
+        return exc
+    if isinstance(exc, InsufficientBalanceError):
+        return insufficient_balance(
+            "Insufficient balance for this transaction.",
+            {
+                "account_id": exc.account_id,
+                "available_balance": str(exc.available),
+                "requested_amount": str(exc.requested),
+            },
+        )
+    if isinstance(exc, AccountValidationError):
+        return business_rule("ACCOUNT_INVALID", "TXN_4002", str(exc))
+    if isinstance(exc, IdempotencyConflictError):
+        return idempotency_conflict(str(exc))
+    if isinstance(exc, (LedgerValidationError, TypeError)):
+        return validation_error(str(exc))
+    return None
+
+
+def render_journal(db, journal_id) -> dict:
+    journal = db.execute(
+        select(JournalTransaction).where(
+            JournalTransaction.journal_id == journal_id)
+    ).scalar_one()
+    entries = db.execute(
+        select(LedgerEntry)
+        .where(LedgerEntry.journal_id == journal_id)
+        .order_by(LedgerEntry.chain_position)
+    ).scalars().all()
+
+    return {
+        "journal_id": str(journal.journal_id),
+        "transaction_type": journal.transaction_type,
+        "status": journal.status,
+        "description": journal.description,
+        "created_by": journal.created_by,
+        "posted_at": journal.posted_at.isoformat() if journal.posted_at else None,
+        "entries": [
+            {
+                "entry_id": str(e.entry_id),
+                "account_id": e.account_id,
+                "entry_type": e.entry_type,
+                "amount": format(e.amount, ".4f"),
+                "currency": e.currency.strip(),
+                "narrative": e.narrative,
+                "chain_position": e.chain_position,
+            }
+            for e in entries
+        ],
+    }
+
+
+def _acquire(idem, user_id, key, request_hash):
+    """Return ("OWN", generation) or ("REPLAY", stored_body)."""
+
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(hours=config.IDEMPOTENCY_TTL_HOURS)
+
+    for _ in range(3):
+        inserted = idem.execute(
+            pg_insert(IdempotencyKey)
+            .values(
+                user_id=user_id, idempotency_key=key, generation=1,
+                endpoint=ENDPOINT, request_hash=request_hash,
+                status="PROCESSING", expires_at=expires,
+            )
+            .on_conflict_do_nothing(
+                index_elements=["user_id", "idempotency_key"])
+            .returning(IdempotencyKey.id)
+        ).first()
+
+        if inserted:
+            return "OWN", 1
+
+        existing = idem.execute(
+            select(IdempotencyKey)
+            .where(IdempotencyKey.user_id == user_id,
+                   IdempotencyKey.idempotency_key == key)
+            .with_for_update()
+        ).scalar_one_or_none()
+
+        if existing is None:
+            continue
+
+        if existing.expires_at <= now:
+            existing.generation += 1
+            existing.request_hash = request_hash
+            existing.status = "PROCESSING"
+            existing.response_status = None
+            existing.response_body = None
+            existing.journal_id = None
+            existing.expires_at = expires
+            existing.updated_at = now
+            return "OWN", existing.generation
+
+        if existing.request_hash != request_hash:
+            raise idempotency_conflict(
+                "Idempotency key was already used for a different request.")
+
+        if existing.status == "COMPLETED":
+            return "REPLAY", existing.response_body
+
+        # FAILED (retry allowed) or an abandoned PROCESSING row.
+        existing.status = "PROCESSING"
+        existing.updated_at = now
+        return "OWN", existing.generation
+
+    raise ApiError(409, "CONFLICT", "TXN_4091",
+                   "Could not acquire idempotency key; retry.")
+
+
+def _execute(work, handler, payload, user_id, ledger_key):
+    built = handler.build(work, payload, user_id)
+
+    # Lock every involved account in one sorted call (deadlock-free), then
+    # run limit checks against the locked, current state.
+    lock_accounts(work, [e["account_id"] for e in built.entries])
+    handler.check_limits(work, payload, built)
+
+    posted = post_transaction(
+        work,
+        transaction_type=handler.transaction_type,
+        idempotency_key=ledger_key,
+        entries=built.entries,
+        created_by=user_id,
+        description=built.description,
+        reference_id=built.reference_id,
+    )
+    return posted["journal_id"]
+
+
+def process_transaction(user_id, client_key, body) -> Result:
+    with _gate:
+        return _process_transaction(user_id, client_key, body)
+
+
+def _process_transaction(user_id, client_key, body) -> Result:
+    started = time.perf_counter()
+
+    if not user_id or len(user_id) > 100:
+        raise bad_request("A valid X-User-Id (max 100 chars) is required.")
+    if not client_key or len(client_key) > 128 or not client_key.isprintable():
+        raise bad_request(
+            "A valid X-Idempotency-Key (1-128 printable chars) is required.")
+    if not isinstance(body, dict):
+        raise bad_request("Request body must be a JSON object.")
+
+    handler = get_handler(body.get("transaction_type", ""))
+    if handler is None:
+        raise business_rule(
+            "UNSUPPORTED_TRANSACTION_TYPE", "TXN_4007",
+            f"Unknown or unsupported transaction type "
+            f"'{body.get('transaction_type')}'.")
+
+    try:
+        payload = handler.payload_model.model_validate(body.get("payload") or {})
+    except ValidationError as exc:
+        raise validation_error(
+            "Invalid transaction payload.",
+            {"errors": [
+                {"field": ".".join(str(p) for p in err["loc"]),
+                 "message": err["msg"]}
+                for err in exc.errors()
+            ]},
+        )
+
+    request_hash = canonical_hash(body)
+    idem = SessionLocal()
+
+    try:
+        mode, value = _acquire(idem, user_id, client_key, request_hash)
+
+        if mode == "REPLAY":
+            idem.commit()
+            return Result(200, value, replayed=True)
+
+        ledger_key = f"{user_id}:{client_key}:g{value}"
+        work = SessionLocal()
+
+        try:
+            journal_id = _execute(work, handler, payload, user_id, ledger_key)
+            response = render_journal(work, journal_id)
+        except Exception as exc:
+            work.rollback()
+            api_error = translate(exc)
+            if api_error is None:
+                idem.rollback()   # unexpected: leave no key behind
+                _log(handler, user_id, client_key, None, "ERROR", started, exc)
+                raise
+            from app.errors import error_body
+            row = idem.execute(
+                select(IdempotencyKey).where(
+                    IdempotencyKey.user_id == user_id,
+                    IdempotencyKey.idempotency_key == client_key)
+            ).scalar_one()
+            row.status = "FAILED"
+            row.response_status = api_error.status
+            row.response_body = error_body(api_error, "stored")
+            row.updated_at = datetime.now(timezone.utc)
+            idem.commit()
+            _log(handler, user_id, client_key, None, "FAILED", started, api_error)
+            raise api_error
+        finally:
+            work.close()
+
+        row = idem.execute(
+            select(IdempotencyKey).where(
+                IdempotencyKey.user_id == user_id,
+                IdempotencyKey.idempotency_key == client_key)
+        ).scalar_one()
+        row.status = "COMPLETED"
+        row.response_status = 201
+        row.response_body = response
+        row.journal_id = journal_id
+        row.updated_at = datetime.now(timezone.utc)
+        idem.commit()
+
+        _log(handler, user_id, client_key, response, "POSTED", started)
+        return Result(201, response)
+
+    except Exception:
+        idem.rollback()
+        raise
+    finally:
+        idem.close()
+
+
+def _log(handler, user_id, key, response, status, started, error=None):
+    entries = (response or {}).get("entries", [])
+    logger.info(json.dumps({
+        "event": "transaction",
+        "transaction_id": (response or {}).get("journal_id"),
+        "type": handler.transaction_type,
+        "status": status,
+        "user_id": user_id,
+        "idempotency_key": key,
+        "account_ids": sorted({e["account_id"] for e in entries}),
+        "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+        "error": str(error) if error else None,
+    }))

@@ -12,7 +12,12 @@ from app.models.ledger import (
 
 class InsufficientBalanceError(Exception):
     """Raised when a customer wallet has insufficient funds."""
-    pass
+
+    def __init__(self, message, available=None, requested=None, account_id=None):
+        super().__init__(message)
+        self.available = available
+        self.requested = requested
+        self.account_id = account_id
 
 
 def get_account_balance(
@@ -83,7 +88,62 @@ def validate_sufficient_balance(
     if balance < credit_amount:
         raise InsufficientBalanceError(
             f"Insufficient funds. Available: {balance}, "
-            f"Requested: {credit_amount}"
+            f"Requested: {credit_amount}",
+            available=balance,
+            requested=credit_amount,
         )
 
     return True
+
+DEBIT_NORMAL_TYPES = {"ASSET", "EXPENSE"}
+
+
+def get_normal_balance(db: Session, account_id: int) -> dict:
+    """Balance of ANY account (customer or system) on its normal side.
+
+    ASSET / EXPENSE accounts: debits - credits.
+    LIABILITY / EQUITY / REVENUE accounts: credits - debits.
+    Only POSTED journals are counted.
+    """
+
+    from app.models.ledger import AccountCatalog
+
+    row = db.execute(
+        select(FinancialAccount, AccountCatalog)
+        .join(AccountCatalog, AccountCatalog.id == FinancialAccount.catalog_id)
+        .where(FinancialAccount.id == account_id)
+    ).first()
+
+    if row is None:
+        return None
+
+    account, catalog = row
+
+    debits, credits = db.execute(
+        select(
+            func.coalesce(func.sum(case(
+                (LedgerEntry.entry_type == "DEBIT", LedgerEntry.amount),
+                else_=0)), 0),
+            func.coalesce(func.sum(case(
+                (LedgerEntry.entry_type == "CREDIT", LedgerEntry.amount),
+                else_=0)), 0),
+        )
+        .join(JournalTransaction,
+              LedgerEntry.journal_id == JournalTransaction.journal_id)
+        .where(
+            LedgerEntry.account_id == account_id,
+            JournalTransaction.status == "POSTED",
+        )
+    ).one()
+
+    debits, credits = Decimal(str(debits)), Decimal(str(credits))
+    debit_normal = catalog.account_type in DEBIT_NORMAL_TYPES
+
+    return {
+        "account": account,
+        "account_type": catalog.account_type,
+        "total_debits": debits,
+        "total_credits": credits,
+        "balance": (debits - credits) if debit_normal else (credits - debits),
+        "normal_side": "DEBIT" if debit_normal else "CREDIT",
+    }

@@ -102,3 +102,73 @@ def funded_wallets():
 
     finally:
         db.close()
+
+# ----------------------------------------------------------------------
+# Shared factories for API-level tests
+# ----------------------------------------------------------------------
+
+from decimal import Decimal  # noqa: E402
+
+
+@pytest.fixture
+def wallet_factory():
+    """Return make(owner=None, currency='INR', balance='0') -> (id, owner)."""
+
+    def make(owner=None, currency="INR", balance="0", status="ACTIVE"):
+        db = SessionLocal()
+        suffix = uuid.uuid4().hex[:12]
+        owner = owner or f"USER_{suffix}"
+        try:
+            catalog_code = {"INR": "1001", "USD": "1002", "EUR": "1003"}[currency]
+            catalog_id = db.execute(
+                text("SELECT id FROM account_catalog WHERE account_code=:c"),
+                {"c": catalog_code},
+            ).scalar_one()
+            wallet_id = db.execute(
+                text("""
+                    INSERT INTO financial_accounts
+                        (account_number, catalog_id, owner_reference,
+                         currency, status)
+                    VALUES (:n, :c, :o, :cur, :s) RETURNING id
+                """),
+                {"n": f"TEST-W-{suffix}", "c": catalog_id, "o": owner,
+                 "cur": currency, "s": status},
+            ).scalar_one()
+            db.commit()
+
+            if Decimal(balance) > 0:
+                liability_id = db.execute(text("""
+                    SELECT id FROM financial_accounts
+                    WHERE account_number = 'SYS-2001'""")).scalar_one()
+                post_transaction(
+                    db=db,
+                    transaction_type="CUSTOMER_DEPOSIT",
+                    idempotency_key=f"TEST-FUND-{suffix}",
+                    entries=[
+                        {"account_id": wallet_id, "entry_type": "DEBIT",
+                         "amount": balance, "currency": currency,
+                         "metadata": {}},
+                        {"account_id": liability_id, "entry_type": "CREDIT",
+                         "amount": balance, "currency": currency,
+                         "metadata": {}},
+                    ],
+                    created_by="TEST_SETUP",
+                    description="Test funding",
+                )
+            return wallet_id, owner
+        finally:
+            db.close()
+
+    return make
+
+
+@pytest.fixture(scope="session")
+def client():
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def new_key() -> str:
+    return f"key-{uuid.uuid4().hex}"

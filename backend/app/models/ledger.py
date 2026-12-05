@@ -236,3 +236,18 @@ class LedgerChainState(Base):
         nullable=False,
         server_default=text("0"),
     )
+
+
+class AccountCatalog(Base):
+    __tablename__ = "account_catalog"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger, Identity(always=True), primary_key=True
+    )
+    account_code: Mapped[str] = mapped_column(
+        String(10), nullable=False, unique=True
+    )
+    account_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    account_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    sub_type: Mapped[str | None] = mapped_column(String(50))
+    currency: Mapped[str] = mapped_column(CHAR(3), nullable=False)
