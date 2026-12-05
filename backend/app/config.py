@@ -70,3 +70,7 @@ FX_MARKUP_RATE = _decimal("NOVAPAY_FX_MARKUP_RATE", "0.005")        # spec examp
 FX_MAX_RATE_AGE_MINUTES = int(os.getenv("NOVAPAY_FX_MAX_RATE_AGE_MINUTES", "60"))
 FX_MAX_CONVERSION_INR_EQUIV = _decimal("NOVAPAY_FX_MAX_CONVERSION_INR", "2500000")
 BASE_CURRENCY = "INR"
+
+# --- Stage 6: audit ---------------------------------------------------------
+AUDIT_ROUND_AMOUNT_MIN = os.getenv("NOVAPAY_AUDIT_ROUND_AMOUNT_MIN", "100000")
+AUDIT_ROUND_AMOUNT_UNIT = os.getenv("NOVAPAY_AUDIT_ROUND_AMOUNT_UNIT", "10000")

@@ -20,6 +20,8 @@ engine = create_engine(
     pool_pre_ping=True,
     pool_size=POOL_SIZE,
     max_overflow=POOL_MAX_OVERFLOW,
+    # fail fast instead of hanging when the database is unreachable
+    connect_args={"connect_timeout": int(os.getenv("NOVAPAY_DB_CONNECT_TIMEOUT", "10"))},
 )
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 

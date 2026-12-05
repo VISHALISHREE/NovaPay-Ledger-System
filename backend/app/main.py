@@ -5,8 +5,10 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.audit_log import audit_log_middleware
 from app.errors import ApiError, error_body
 from app.routes.accounts import router as accounts_router
+from app.routes.audit import router as audit_router
 from app.routes.fx import router as fx_router
 from app.routes.health import router as health_router
 from app.routes.reports import router as reports_router
@@ -20,6 +22,10 @@ app = FastAPI(
     version="0.2.0",
     description="A double-entry financial ledger with an immutable audit trail.",
 )
+
+
+# Registered first => innermost, so request_id is already set when it logs.
+app.middleware("http")(audit_log_middleware)
 
 
 @app.middleware("http")
@@ -67,6 +73,7 @@ app.include_router(transactions_router, prefix="/api/v1")
 app.include_router(accounts_router, prefix="/api/v1")
 app.include_router(reports_router, prefix="/api/v1")
 app.include_router(fx_router, prefix="/api/v1")
+app.include_router(audit_router, prefix="/api/v1")
 
 
 @app.get("/")
