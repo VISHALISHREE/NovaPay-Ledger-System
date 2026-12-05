@@ -5,6 +5,7 @@ import json
 
 from sqlalchemy import select
 
+from app.request_context import current_request_id
 from app.models.ledger import (
     JournalTransaction,
     LedgerEntry,
@@ -422,6 +423,7 @@ def post_transaction(
     description=description,
     created_by=created_by,
     status="DRAFT",
+    request_id=current_request_id.get(),
 )
 
         db.add(journal)

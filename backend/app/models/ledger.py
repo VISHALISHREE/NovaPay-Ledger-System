@@ -52,6 +52,8 @@ class JournalTransaction(Base):
         String(100), nullable=False
     )
 
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     status: Mapped[str] = mapped_column(
         String(20),
         nullable=False,

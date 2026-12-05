@@ -29,7 +29,9 @@ def trial_balance(
 @router.get("/trial-balance/reconciliation")
 def trial_balance_reconciliation(db: Session = Depends(get_db)):
     """Verify the snapshot cache against the ledger and that debits = credits."""
-    return reconcile_snapshots(db)
+    result = reconcile_snapshots(db, record=True)
+    db.commit()
+    return result
 
 
 def _period(start_date, end_date):

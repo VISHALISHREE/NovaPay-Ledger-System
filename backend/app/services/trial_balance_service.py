@@ -123,7 +123,7 @@ def generate_trial_balance(db, as_of: datetime | None = None) -> dict:
     }
 
 
-def reconcile_snapshots(db) -> dict:
+def reconcile_snapshots(db, record: bool = False) -> dict:
     """Compare the snapshot cache against the ledger (Incident Card 4)."""
 
     rows = db.execute(text("""
@@ -171,6 +171,10 @@ def reconcile_snapshots(db) -> dict:
 
     trial = generate_trial_balance(db, as_of=datetime.now(timezone.utc))
     ok = not mismatches and trial["balanced"] and currency_mismatches == 0
+    if record:
+        record_check(db, "trial_balance_reconciliation", "OK" if ok else "DISCREPANCY",
+                     f"snapshot_mismatches={len(mismatches)} "
+                     f"currency_mismatches={currency_mismatches} balanced={trial['balanced']}")
     return {
         "status": "OK" if ok else "DISCREPANCY",
         "snapshot_mismatches": mismatches,
@@ -178,3 +182,13 @@ def reconcile_snapshots(db) -> dict:
         "ledger_trial_balance_balanced": trial["balanced"],
         "totals_by_currency": trial["totals_by_currency"],
     }
+
+
+def record_check(db, name: str, status: str, detail: str | None = None) -> None:
+    """Upsert the last-known result of an operational verification."""
+    db.execute(text("""
+        INSERT INTO system_checks (check_name, status, detail, checked_at)
+        VALUES (:n, :s, :d, now())
+        ON CONFLICT (check_name) DO UPDATE
+        SET status = EXCLUDED.status, detail = EXCLUDED.detail, checked_at = now()"""),
+        {"n": name, "s": status, "d": detail})

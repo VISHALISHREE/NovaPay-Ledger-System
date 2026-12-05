@@ -15,6 +15,11 @@ Design rules:
     report CHECKSUM_MISMATCH and `up` refuses to continue.
   * `baseline` exists for databases created before this runner existed. It
     only writes bookkeeping rows; it never touches ledger tables.
+  * A file whose first lines contain `-- migrate: no-transaction` is executed
+    one statement at a time outside any transaction block. This is REQUIRED
+    for CREATE INDEX CONCURRENTLY (the zero-downtime index build). Such files
+    must contain only simple `;`-terminated statements (no function bodies).
+  * `rollback-info <prefix>` prints the documented rollback of a migration.
   * The runner never drops, truncates or deletes anything.
   * Database URL comes from DATABASE_URL (no credentials in this file).
 """
@@ -57,6 +62,56 @@ def migration_files() -> list[Path]:
     return sorted(MIGRATIONS_DIR.glob("*.sql"), key=lambda p: p.name)
 
 
+NO_TX_MARKER = "-- migrate: no-transaction"
+
+
+def split_statements(sql: str) -> list[str]:
+    """Split a no-transaction migration into statements. Comment-only lines are
+    dropped; statements end at a line that ends with ';'."""
+
+    statements, current = [], []
+    for line in sql.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("--"):
+            continue
+        current.append(line)
+        if stripped.endswith(";"):
+            statements.append("\n".join(current))
+            current = []
+    if current:
+        raise ValueError("unterminated statement in no-transaction migration")
+    return statements
+
+
+def run_script(conn, sql: str) -> None:
+    head = "\n".join(sql.splitlines()[:10])
+    if NO_TX_MARKER in head:
+        for statement in split_statements(sql):
+            conn.execute(statement)
+    else:
+        conn.execute(sql)
+
+
+def cmd_rollback_info(prefix: str) -> int:
+    found = False
+    for path in migration_files():
+        if not path.name.startswith(prefix):
+            continue
+        found = True
+        print(f"== {path.name}")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        block, on = [], False
+        for line in lines:
+            if line.lower().lstrip("- ").startswith(("rollback", "forward-only")):
+                on = True
+            if on and line.startswith("--"):
+                block.append(line)
+            elif on:
+                break
+        print("\n".join(block) if block else "(no rollback in file header - see docs/migrations.md)")
+    return 0 if found else 1
+
+
 def applied(conn) -> dict[str, str]:
     rows = conn.execute("SELECT filename, checksum FROM schema_migrations").fetchall()
     return {name: csum.strip() for name, csum in rows}
@@ -89,7 +144,7 @@ def cmd_up(conn, seed: bool) -> int:
         try:
             # Files carry their own BEGIN/COMMIT where needed; execute the
             # whole script, then record it in a separate transaction.
-            conn.execute(path.read_text(encoding="utf-8"))
+            run_script(conn, path.read_text(encoding="utf-8"))
             conn.execute(
                 "INSERT INTO schema_migrations (filename, checksum) VALUES (%s, %s)",
                 (path.name, checksum(path)),
@@ -137,7 +192,12 @@ def main() -> int:
     up.add_argument("--seed", action="store_true")
     base = sub.add_parser("baseline")
     base.add_argument("through", help="e.g. 006 - last migration prefix to record")
+    rb = sub.add_parser("rollback-info")
+    rb.add_argument("prefix", help="e.g. 013")
     args = parser.parse_args()
+
+    if args.command == "rollback-info":
+        return cmd_rollback_info(args.prefix)
 
     with psycopg.connect(database_url(), autocommit=True) as conn:
         conn.execute(BOOKKEEPING_DDL)

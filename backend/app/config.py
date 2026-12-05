@@ -74,3 +74,16 @@ BASE_CURRENCY = "INR"
 # --- Stage 6: audit ---------------------------------------------------------
 AUDIT_ROUND_AMOUNT_MIN = os.getenv("NOVAPAY_AUDIT_ROUND_AMOUNT_MIN", "100000")
 AUDIT_ROUND_AMOUNT_UNIT = os.getenv("NOVAPAY_AUDIT_ROUND_AMOUNT_UNIT", "10000")
+
+# --- Stage 8: deployment / security ----------------------------------------
+ENVIRONMENT = os.getenv("NOVAPAY_ENV", "development").lower()
+AUTH_MODE = os.getenv("NOVAPAY_AUTH_MODE", "header").lower()          # header | jwt
+TRUST_GATEWAY_HEADERS = os.getenv("NOVAPAY_TRUST_GATEWAY_HEADERS", "false").lower() == "true"
+JWT_SECRET = os.getenv("NOVAPAY_JWT_SECRET", "")
+JWT_ISSUER = os.getenv("NOVAPAY_JWT_ISSUER", "")
+JWT_AUDIENCE = os.getenv("NOVAPAY_JWT_AUDIENCE", "")
+JWT_ADMIN_ROLE = os.getenv("NOVAPAY_JWT_ADMIN_ROLE", "ledger-admin")
+JWT_SYSTEM_ROLE = os.getenv("NOVAPAY_JWT_SYSTEM_ROLE", "ledger-system")
+JWT_LEEWAY_SECONDS = int(os.getenv("NOVAPAY_JWT_LEEWAY_SECONDS", "30"))
+CORS_ORIGINS = [o.strip() for o in os.getenv("NOVAPAY_CORS_ORIGINS", "").split(",") if o.strip()]
+ENABLE_DOCS = os.getenv("NOVAPAY_ENABLE_DOCS", "").lower()            # "", true, false
