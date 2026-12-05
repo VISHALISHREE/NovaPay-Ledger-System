@@ -61,7 +61,7 @@ Schema/payload validation errors raised before the key is acquired do not create
 * Unexpected exceptions that roll back the bookkeeping session leave no key row, so they have no class.
 * `failure_class` is NULL unless `status = 'FAILED'`. Allowed values: `REJECTED`, `FAILED`. A check constraint will enforce both.
 * Rows that are already FAILED when the migration runs are classified from their stored response status code, not guessed:
-  4xx→REJECTED, 5xx→FAILED, and rows with no stored status stay NULL. (Read-only check on `novapay_test` before Stage 3: 3,848 FAILED rows, `response_status` 403 x273, 404 x222, 409 x9, 422 x3,344, so every existing FAILED row would classify as REJECTED and none as FAILED. Stage 3 must re-check before applying.)
+  4xx→REJECTED, 5xx→FAILED, and rows with no stored status stay NULL. **Limitation:** a stored 4xx status is *evidence* that the request was refused, not proof of the original business outcome (the status mapping, error handling or retry behaviour may have differed when the row was written). The backfill is therefore a best-effort classification, should be labelled as such, and must not be presented as an audited historical fact. (Read-only check on `novapay_test` before Stage 3: 3,848 FAILED rows, `response_status` 403 x273, 404 x222, 409 x9, 422 x3,344, so every existing FAILED row would classify as REJECTED and none as FAILED. Stage 3 must re-check before applying.)
 
 ## Decision 2: entry-level status is a read-only derived view
 Options considered:
@@ -73,8 +73,13 @@ Design (Stage 2): view `ledger_entries_with_status` exposing every `ledger_entri
 * `REVERSED` if a POSTED `REVERSAL` journal has `reference_id` = the entry's `journal_id`;
 * otherwise `POSTED` (entries exist only for POSTED journals);
 * `PENDING` is never produced; it is unobservable because entries are written only when the journal posts.
-Supporting index on `journal_transactions(reference_id)` where `transaction_type = 'REVERSAL' AND status = 'POSTED'`
-(additive; migration 021). No change to `ledger_entries`, its triggers, hashes or chain positions.
+**Implemented in migration 021 (Stage 2).** No new index was added: the existing unique partial index
+`uq_one_posted_reversal_per_original ON journal_transactions (reference_id) WHERE transaction_type = 'REVERSAL' AND status = 'POSTED'`
+has exactly the view's predicate, so a new index would be redundant (extra write cost, no read benefit). Measured on `novapay_test`
+(122,548 entries, 1,131 posted reversals): the per-journal lookup is an *Index Only Scan* on that index (0 heap fetches, 0.11 ms);
+a full-table `GROUP BY status` took 285 ms. The earlier Step 2 plan to add an index was corrected after this check.
+No change to `ledger_entries`, its triggers, hashes or chain positions. Refunds, partial refunds, full refunds and chargebacks also
+set `reference_id` but are **not** reversals, so they never mark the original REVERSED; only a posted `REVERSAL` journal does.
 
 Compatibility: every historical entry classifies correctly with no data change; `verify_chain` is unaffected because the
 hash has no status input. The view is read-only and offers no write path.
