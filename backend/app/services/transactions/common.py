@@ -334,3 +334,119 @@ def ledger_count(db, **kw) -> int:
 
 def fetch_one(db, sql: str, **params):
     return db.execute(text(sql), params).mappings().first()
+
+
+# ----------------------------------------------------------------------
+# Refund / reversal accounting shared by types 16, 17, 18 and REVERSAL
+# ----------------------------------------------------------------------
+
+RETURN_TYPES = ("REFUND", "REFUND_FULL", "REFUND_PARTIAL", "CHARGEBACK")
+THIRD_PARTY_TYPES = ("MERCHANT_PAYMENT_QR", "MERCHANT_PAYMENT_ONLINE",
+                     "BILL_PAYMENT")
+
+
+def original_payment(db, journal_id) -> dict | None:
+    """Describe a refundable customer payment from its immutable entries.
+
+    Handles third-party payments (merchant/bill) and P2P transfers, including
+    legacy P2P journals that carry no component tags.
+    """
+
+    j = db.execute(text(
+        "SELECT transaction_type, status, posted_at FROM journal_transactions "
+        "WHERE journal_id = :id"), {"id": journal_id}).first()
+    if j is None:
+        return None
+
+    rows = db.execute(text("""
+        SELECT l.account_id, l.entry_type, l.amount, l.currency, l.metadata,
+               a.owner_reference
+        FROM ledger_entries l JOIN financial_accounts a ON a.id = l.account_id
+        WHERE l.journal_id = :id ORDER BY l.chain_position
+    """), {"id": journal_id}).all()
+
+    out = {"type": j[0], "status": j[1], "posted_at": j[2], "payer": None,
+           "payee": None, "currency": None, "principal": Decimal(0),
+           "fee": Decimal(0), "tax": Decimal(0), "merchant_id": None}
+
+    for account_id, side, amount, cur, meta, owner in rows:
+        if owner == SYSTEM_OWNER:
+            continue
+        comp = meta.get("component")
+        if side == "CREDIT" and comp in (None, "PRINCIPAL") and out["payer"] is None:
+            out.update(payer=account_id, currency=cur.strip(), principal=amount,
+                       merchant_id=meta.get("merchant_id"))
+        elif side == "CREDIT" and comp == "FEE" and account_id == out["payer"]:
+            out["fee"] += amount
+        elif side == "CREDIT" and comp == "TAX" and account_id == out["payer"]:
+            out["tax"] += amount
+        elif side == "DEBIT" and comp in (None, "PRINCIPAL") and out["payee"] is None:
+            out["payee"] = account_id
+    return out
+
+
+def returned_principal(db, original_id, payer_id) -> Decimal:
+    """Principal already handed back for this original (refunds, chargebacks).
+
+    One definition used by every return path, so they can never double-return.
+    """
+
+    value = db.execute(text("""
+        SELECT COALESCE(SUM(l.amount), 0)
+        FROM ledger_entries l
+        JOIN journal_transactions j ON j.journal_id = l.journal_id
+        WHERE l.account_id = :w AND l.entry_type = 'DEBIT'
+          AND l.reference_id = :orig AND j.status = 'POSTED'
+          AND j.transaction_type = ANY(:types)
+          AND COALESCE(l.metadata->>'component', 'PRINCIPAL') = 'PRINCIPAL'
+          AND NOT EXISTS (SELECT 1 FROM journal_transactions r
+                WHERE r.transaction_type = 'REVERSAL' AND r.status = 'POSTED'
+                  AND r.reference_id = j.journal_id)
+    """), {"w": payer_id, "orig": original_id,
+           "types": list(RETURN_TYPES)}).scalar_one()
+    return Decimal(value)
+
+
+def returned_component(db, original_id, payer_id, component) -> Decimal:
+    value = db.execute(text("""
+        SELECT COALESCE(SUM(l.amount), 0)
+        FROM ledger_entries l
+        JOIN journal_transactions j ON j.journal_id = l.journal_id
+        WHERE l.account_id = :w AND l.entry_type = 'DEBIT'
+          AND l.reference_id = :orig AND j.status = 'POSTED'
+          AND j.transaction_type = ANY(:types)
+          AND l.metadata->>'component' = :c
+          AND NOT EXISTS (SELECT 1 FROM journal_transactions r
+                WHERE r.transaction_type = 'REVERSAL' AND r.status = 'POSTED'
+                  AND r.reference_id = j.journal_id)
+    """), {"w": payer_id, "orig": original_id, "c": component,
+           "types": list(RETURN_TYPES)}).scalar_one()
+    return Decimal(value)
+
+
+def is_reversed(db, journal_id) -> bool:
+    return db.execute(text(
+        "SELECT 1 FROM journal_transactions WHERE transaction_type='REVERSAL' "
+        "AND status='POSTED' AND reference_id=:id"), {"id": journal_id}).first() is not None
+
+
+def uncharge_lines(db, wallet_id, amount, currency, tx_type, label,
+                   debit_code, component, original_id):
+    """Return a previously charged fee/tax to the customer (4 lines):
+    Dr wallet / Cr SYS-1001 / Cr 2001 / Dr <4001 or 2020>."""
+
+    def ln(acct, side, text_):
+        e = line(acct, side, amount, currency, f"{label}: {text_}", tx_type,
+                 component=component, original_journal_id=str(original_id))
+        e["reference_id"] = original_id
+        return e
+
+    return [
+        ln(wallet_id, "DEBIT", f"{component.lower()} returned"),
+        ln(system_account_id(db, "1001", currency), "CREDIT",
+           f"{component.lower()} returned from NovaPay funds"),
+        ln(system_account_id(db, "2001", currency), "CREDIT",
+           "customer liability increased"),
+        ln(system_account_id(db, debit_code, currency), "DEBIT",
+           f"{component.lower()} reversed"),
+    ]

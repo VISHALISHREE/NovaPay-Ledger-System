@@ -5,6 +5,7 @@ from app.models.ledger import (
     LedgerEntry,
 )
 
+from app.services.account_service import lock_accounts
 from app.services.ledger_service import (
     post_transaction,
 )
@@ -59,6 +60,26 @@ def reverse_transaction(
         if len(original_entries) < 2:
             raise ReversalError(
                 "Original transaction has invalid ledger entries."
+            )
+
+        # Lock every involved account BEFORE the guard checks, so a refund or
+        # chargeback committing concurrently cannot slip between check and post.
+        lock_accounts(db, [entry.account_id for entry in original_entries])
+
+        from app.services.transactions.common import (
+            original_payment, returned_principal)
+        payment = original_payment(db, original.journal_id)
+        if (
+            payment
+            and payment["payer"] is not None
+            and returned_principal(db, original.journal_id, payment["payer"]) > 0
+            and not db.execute(select(JournalTransaction.journal_id).where(
+                JournalTransaction.idempotency_key == idempotency_key
+            )).first()
+        ):
+            raise ReversalError(
+                "Transaction has refunds or chargebacks; a full reversal "
+                "would return the money twice."
             )
 
         # 3. Generate opposite entries.

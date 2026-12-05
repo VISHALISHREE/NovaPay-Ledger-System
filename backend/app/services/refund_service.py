@@ -241,25 +241,11 @@ def refund_transaction(
         # 8. Calculate previous refunds
         # --------------------------------------------------
 
-        refunded_amount = db.execute(
-            select(
-                func.coalesce(func.sum(LedgerEntry.amount), 0)
-            )
-            .join(
-                JournalTransaction,
-                LedgerEntry.journal_id
-                == JournalTransaction.journal_id,
-            )
-            .where(
-                JournalTransaction.transaction_type == "REFUND",
-                JournalTransaction.reference_id == original.journal_id,
-                JournalTransaction.status == "POSTED",
-                LedgerEntry.account_id == receiver_id,
-                LedgerEntry.entry_type == "CREDIT",
-            )
-        ).scalar_one()
+        # Shared with refund handlers and chargebacks (single definition of
+        # "money already returned for this original").
+        from app.services.transactions.common import returned_principal
 
-        refunded_amount = Decimal(str(refunded_amount))
+        refunded_amount = returned_principal(db, original.journal_id, sender_id)
 
         remaining_amount = original_amount - refunded_amount
 

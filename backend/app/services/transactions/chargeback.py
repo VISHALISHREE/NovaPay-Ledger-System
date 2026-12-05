@@ -24,7 +24,7 @@ from app.services.transactions.base import (
 )
 from app.services.transactions.common import (
     advisory_lock, ledger_sum, line, quantize, require_privileged,
-    system_account_id,
+    returned_principal, system_account_id,
 )
 from sqlalchemy import text
 
@@ -80,10 +80,8 @@ class ChargebackHandler(TransactionHandler):
     payload_model = ChargebackPayload
 
     def _consumed(self, db, original_id, wallet_id):
-        return ledger_sum(
-            db, account_id=wallet_id, entry_type="DEBIT",
-            tx_types=[self.transaction_type], reference_id=original_id,
-            meta={"component": "PRINCIPAL"}, exclude_reversed=True)
+        # Shared with refunds so chargebacks and refunds cannot double-return.
+        return returned_principal(db, original_id, wallet_id)
 
     def build(self, db, p, actor):
         require_privileged(actor, "Chargeback")

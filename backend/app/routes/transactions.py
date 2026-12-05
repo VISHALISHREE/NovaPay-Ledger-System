@@ -36,6 +36,33 @@ def create_transaction(
     return result.body
 
 
+@router.post("/transactions/{journal_id}/reversal", status_code=201)
+def reverse_transaction_api(
+    journal_id: str,
+    response: Response,
+    body: dict = Body(...),
+    x_user_id: str | None = Header(default=None),
+    x_idempotency_key: str | None = Header(default=None),
+):
+    """Reverse a POSTED transaction with an exact mirror journal.
+
+    Body: {"reason": "..."}. Administrative actors only. Same idempotency
+    semantics as POST /transactions.
+    """
+
+    if not x_user_id:
+        raise unauthenticated("X-User-Id header is required.")
+    result = process_transaction(
+        x_user_id, x_idempotency_key or "",
+        {"transaction_type": "REVERSAL",
+         "payload": {"original_journal_id": journal_id,
+                     "reason": body.get("reason", "")}})
+    response.status_code = result.status_code
+    if result.replayed:
+        response.headers["Idempotent-Replayed"] = "true"
+    return result.body
+
+
 @router.get("/transactions/{journal_id}")
 def get_transaction(journal_id: str, db: Session = Depends(get_db)):
     from uuid import UUID

@@ -59,3 +59,8 @@ CHARGEBACK_FEE = _decimal("NOVAPAY_CHARGEBACK_FEE", "0")
 
 REWARD_POINT_VALUE = _decimal("NOVAPAY_REWARD_POINT_VALUE", "0.25")  # currency per point
 MIN_REDEMPTION_POINTS = int(os.getenv("NOVAPAY_MIN_REDEMPTION_POINTS", "100"))
+
+# ---- Refunds (types 16/17)
+REFUND_WINDOW_DAYS = int(os.getenv("NOVAPAY_REFUND_WINDOW_DAYS", "30"))
+# PROPORTIONAL | FULL | NONE  (spec A5.2). Overridable per request.
+REFUND_FEE_POLICY = os.getenv("NOVAPAY_REFUND_FEE_POLICY", "PROPORTIONAL")
