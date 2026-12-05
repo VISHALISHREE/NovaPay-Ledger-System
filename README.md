@@ -31,6 +31,8 @@ capture timings as JSON lines.
 | Verify hash chain (read-only) | `python scripts/verify_hashes.py` (exit 0 ok, 1 failed, 2 error) |
 | Partitions / archive / cold export / restore | `docs/archival.md` |
 | Backup and recovery | `docs/backup-recovery.md` |
+| Rotate the database password | `python scripts/rotate_db_password.py` - `docs/credential-rotation.md` |
+| Endpoint authorisation policy | `docs/api/endpoint-inventory.md` |
 | Deploy / upgrade / schedule jobs | `docs/deployment.md` |
 | Security model and limits | `docs/security.md` |
 | Incidents | `docs/incident-responses/` |

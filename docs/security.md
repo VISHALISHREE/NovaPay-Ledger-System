@@ -69,20 +69,29 @@ appear in the log.
 | Rate limiting / abuse protection | NOT implemented - gateway required |
 | WAL archiving / point-in-time recovery | NOT configured; only logical `pg_dump` was drilled |
 | Multi-instance API performance and pool tuning | NOT tested (single instance only) |
-| Authorisation on the open read endpoints below | NOT implemented |
-| Database password rotation (a dev default existed in early git history) | NOT done |
+| Authorisation on every endpoint | IMPLEMENTED and tested (previously open reads fixed); depends on the IdP issuing `sub` = owner reference |
+| Database password rotation and history cleanup | DONE for the compose database (`docs/credential-rotation.md`, `docs/release/git-history-cleanup.md`); rotate again in any real environment and use a secret manager |
 
 ## Known limits (honest list)
 
 * Header mode trusts `X-User-Id`; production must use `jwt` mode or an authenticating gateway.
 * HS256 uses a shared secret: anyone holding it can mint tokens. Rotate it; prefer RS256/JWKS when available.
 * No rate limiting, account lockout, token revocation list, or WAF in this service - gateway responsibilities.
-* **Several read endpoints have no authorisation at all** (verified live, header mode, no header -> 200):
-  `GET /trial-balance`, `GET /trial-balance/reconciliation` (also writes a `system_checks` row), `GET /transactions/{id}`,
-  `GET /accounts/{id}/balance`, `GET /reports/currency-exposure`, `GET /fx/rates/*`, `GET /fx/conversions/*`,
-  `GET /transaction-types`, `GET /health/database`. Statements, balance history, reports, snapshots, audit and FX-rate
-  ingestion are protected (owner-or-admin / admin). In jwt mode these open reads still need a valid token but no role.
-  Restrict them at the gateway or add checks before exposing the service beyond a trusted network.
+* Authorisation is enforced server-side on every route (`app/security.py`, table in `docs/api/endpoint-inventory.md`):
+  admin-only for institution-wide data (trial balance, reconciliation, reports, exposure, audit, DB health), owner-or-admin
+  for accounts, participant-or-admin for transactions and FX conversions, any authenticated actor for market FX rates and
+  the transaction-type registry. Verified by 34 authorisation tests (header and JWT mode), mutation checks, and live HTTP
+  runs against the deployed container and a live JWT-mode server.
+* **Ownership is matched by string equality** between the authenticated identity (`sub` in jwt mode) and
+  `financial_accounts.owner_reference`. Your identity provider must issue `sub` values that equal the owner references
+  used when accounts are created; otherwise customers will be denied (fail-closed) or, if references collide, shared.
+* A transaction participant sees the whole journal (counterparty and system legs). Any authenticated caller can post a
+  *deposit* into another customer's wallet (KYC/AML flags are caller-supplied payload fields in this simulation); withdrawals
+  and transfers from another customer's wallet are rejected.
+* `GET /api/v1/health` is public by design (container healthcheck) and reveals DB latency, partition and migration counts and
+  the last reconciliation status.
+* The application connects as the database owner role (a superuser in the compose setup). A least-privilege application role
+  is recommended for production and not implemented.
 * Not formally penetration-tested.
 * No TLS in the service; no encryption at rest configured by this repository (database/volume level).
 * `created_at` (used by the date filter) is not hashed; full verification does not depend on it.

@@ -1,5 +1,17 @@
 # NovaPay Ledger System - final release verification report
 
+> ## Addendum 2026-12-05/06: release blockers K1 and K2 remediated
+> | Blocker | Result | Evidence |
+> |---|---|---|
+> | K1 authorisation | **Fixed** - policy per endpoint in `docs/api/endpoint-inventory.md` | 34 new tests (`test_authorization_release.py`), 5 mutation checks caught; live HTTP matrix on the deployed container; live JWT server run (24 requests, spoofed header ineffective, cross-customer 403/404, 0 server errors) |
+> | K1b read-only GET | **Fixed** - `GET /trial-balance/reconciliation` is read-only; recording moved to admin `POST /trial-balance/reconciliation/runs` | all-table row-count test across repeated GETs; mutation that restores the old behaviour is caught |
+> | K2 password rotation | **Done** - `scripts/rotate_db_password.py`; old default rejected, new works on `novapay` and `novapay_test`, API recreated healthy | data fingerprints identical before/after (entries, max position, chain head, journals, accounts, migrations); SCRAM verifier validated against a real PostgreSQL; plaintext never printed or sent to the server |
+> | K2 history cleanup | **Done** - history rewritten from a verified backup | 0 of 14 revisions, 0 commit messages and 0 of 382 objects contain the old password; old vs new trees identical except 3 substituted files; HEAD tree hash unchanged; `git fsck` clean (`docs/release/git-history-cleanup.md`) |
+>
+> Final verification after the fix (rewritten repository, rotated credential): Docker suite **387 passed, 6 skipped (container-environment only), 0 failed, coverage 96%** (3,208 statements, 121 missed); the same 6 skipped tests run on the host: with the authorization, credential, migration and JWT-security files, **82 passed, 0 skipped**; ledger integrity on `novapay_test` (79,050 entries): chain VERIFIED, one acknowledged gap, chain head matches, trial balance and balance sheet balanced, reconciliation OK, anomalies CLEAN, 152/152 snapshots CONSISTENT; `verify_hashes.py` exit 0 on both databases.
+> Existing-test changes caused by the new policy: 26 call sites now send an admin header (assertions unchanged) and one JWT assertion became stricter (`403` instead of `(200, 404)`).
+> Still **not production-ready**: see "Remaining production dependencies" - identity provider, TLS, rate limiting, WAL/PITR, multi-instance testing, least-privilege DB role remain open. Sections below are the original report; K1 and K2 rows are superseded by this addendum.
+
 Date of verification: 2026-12-05. Scope: verification only, no features added. Every "evidence" below was produced by a
 command run during this verification (or is labelled as carried over from an earlier stage run). Nothing here claims
 production readiness: see sections 6 and 7.
@@ -55,13 +67,13 @@ Dump TOC valid; a corrupted dump is rejected; good dump restored into a fresh co
 | Config as deployed | `NOVAPAY_ENV=development`, `AUTH_MODE=header` (the compose defaults). `restart` policy is `no` |
 
 ## 6. Remaining production dependencies (not implemented here)
-External identity provider and key management; TLS termination; rate limiting/WAF; WAL archiving + PITR and off-site backups; authorisation on the open read endpoints (K1) or a gateway that enforces it; multi-instance load testing and connection-pool sizing; secret management and password rotation; monitoring/alerting and scheduled jobs (partition creation, archive, daily verification) - documented in `docs/deployment.md` but not scheduled by the repo.
+External identity provider and key management; TLS termination; rate limiting/WAF; WAL archiving + PITR and off-site backups; a least-privilege database role; an identity provider whose `sub` equals the account owner reference; multi-instance load testing and connection-pool sizing; secret management and password rotation; monitoring/alerting and scheduled jobs (partition creation, archive, daily verification) - documented in `docs/deployment.md` but not scheduled by the repo.
 
 ## 7. Known issues
 | # | Issue | Severity |
 |---|---|---|
-| K1 | **Unauthenticated/unauthorised read endpoints** (verified live, 200 with no header): trial-balance, reconciliation (also writes a status row), `GET /transactions/{id}`, `GET /accounts/{id}/balance`, currency-exposure, FX reads, transaction-types, health/database | **High** - blocks any non-trusted-network exposure |
-| K2 | Early git history (`e566ebb`, removed in `e525eb0`) contained the project's default development DB password, and the live compose database still uses it. No git remote exists, so nothing was pushed. History not rewritten (your decision) | Medium - rotate before any push/deploy |
+| K1 | ~~**Unauthenticated/unauthorised read endpoints** (verified live, 200 with no header): trial-balance, reconciliation (also writes a status row), `GET /transactions/{id}`, `GET /accounts/{id}/balance`, currency-exposure, FX reads, transaction-types, health/database~~ **FIXED (see addendum)** | was High |
+| K2 | ~~Early git history (initial commit; removed from code in the next commit) contained the project's default development DB password, and the live compose database still uses it. No git remote exists, so nothing was pushed. History not rewritten (your decision) | Medium~~ **FIXED: password rotated, history cleaned (see addendum)** |
 | K3 | Header-mode default (`X-User-Id` trusted) in compose; JWT mode is HS256-only with a shared secret, no revocation | Medium |
 | K4 | Throughput bounded by one chain lock: ~23 postings/s measured | Design limit |
 | K5 | One historical chain-position gap acknowledged in `novapay_test` (cause fixed by migration 018) | Low, disclosed |
@@ -69,7 +81,7 @@ External identity provider and key management; TLS termination; rate limiting/WA
 | K7 | Reporting cost grows with data: balance sheet ~308 ms and hot-account statement ~141 ms at 500k synthetic entries; whole-range totals are O(entries) | Low |
 | K8 | Spec PDF was not re-audited line by line in this verification; compliance rests on the earlier stage reviews and tests | Process gap |
 | K9 | Archive partitions pre-created to Dec 2027; `manage_partitions.py create` must be scheduled; health reports missing partitions | Operational |
-| K10 | Compose probe of the reconciliation GET wrote one `system_checks` row to `novapay` (non-ledger) | Trivial, disclosed |
+| K10 | ~~Reconciliation GET wrote a `system_checks` row~~ **FIXED**; the explicit admin POST records one (the final deployment check posted once to `novapay`, by design) | Trivial |
 
 ## 8. Performance summary (full detail: `docs/performance.md`, raw data `docs/benchmarks/`)
 1000 randomised transactions: 990 posted, 10 business-rule rejections, 0 server errors, 43.4 s, p95 911 ms (carried over from the Stage 8 run, same code except docs/tests since). 50 concurrent withdrawals: exactly 20 succeeded. Statement page 1 on a 250k-entry account: 315 -> 141 ms; concurrent index build under 6-thread load: 0 errors in all phases. Synthetic, single machine, single run: relative evidence, not capacity.
@@ -88,7 +100,7 @@ External identity provider and key management; TLS termination; rate limiting/WA
 * Documentation set (docs/ index below)
 
 ### PARTIALLY COMPLETED
-* Authorisation: admin/owner checks on audit, reports, snapshots, statements; **none on 9 read endpoints (K1)**
+* Authorisation: now enforced on every endpoint (addendum); depends on the IdP issuing `sub` = account owner reference
 * Authentication: JWT HS256 mode implemented and tested; production IdP integration not done
 * Backup/recovery: logical dump/restore proven; no PITR, off-site, or production-size timing
 * Zero-downtime: shown for one concurrent index under light load only
@@ -96,10 +108,9 @@ External identity provider and key management; TLS termination; rate limiting/WA
 * Performance: measured at 500k synthetic entries on one machine; no multi-instance data
 
 ### NOT IMPLEMENTED
-* Authorisation on the open read endpoints; rate limiting; TLS; token revocation; RS256/JWKS
+* Rate limiting; TLS; token revocation; RS256/JWKS; least-privilege database role
 * WAL archiving / PITR; automated scheduling of partition/archive/verification jobs
 * Physical purge of >10-year data (report-only by design)
-* Rotation of the dev database password / history clean-up
 
 ### NEEDS EXTERNAL CONFIGURATION
 * Identity provider + gateway (TLS, rate limiting, header stripping); secret manager; production `NOVAPAY_*` settings
