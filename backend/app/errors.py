@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 
 
 class ApiError(Exception):
-    def __init__(self, status, error_type, code, message, details=None):
+    def __init__(self, status, error_type, code, message, details=None,
+                 headers=None):
         super().__init__(message)
+        self.headers = headers or {}
         self.status = status
         self.error_type = error_type
         self.code = code
@@ -49,6 +51,12 @@ def insufficient_balance(message, details=None):
 def _json_safe(value):
     """Round-trip through JSON so Decimals/UUIDs/dates become strings."""
     return json.loads(json.dumps(value, default=str))
+
+
+def service_unavailable(message, retry_after):
+    return ApiError(503, "SERVICE_UNAVAILABLE", "TXN_5030", message,
+                    {"retry_after_seconds": retry_after},
+                    headers={"Retry-After": str(retry_after)})
 
 
 def error_body(err, request_id):

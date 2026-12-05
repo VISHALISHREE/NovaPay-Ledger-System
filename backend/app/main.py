@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from app.errors import ApiError, error_body
 from app.routes.accounts import router as accounts_router
+from app.routes.fx import router as fx_router
 from app.routes.health import router as health_router
 from app.routes.reports import router as reports_router
 from app.routes.transactions import router as transactions_router
@@ -36,7 +37,8 @@ def _request_id(request: Request) -> str:
 @app.exception_handler(ApiError)
 async def api_error_handler(request: Request, exc: ApiError):
     return JSONResponse(
-        status_code=exc.status, content=error_body(exc, _request_id(request)))
+        status_code=exc.status, content=error_body(exc, _request_id(request)),
+        headers=exc.headers)
 
 
 @app.exception_handler(RequestValidationError)
@@ -64,6 +66,7 @@ app.include_router(health_router, prefix="/api/v1")
 app.include_router(transactions_router, prefix="/api/v1")
 app.include_router(accounts_router, prefix="/api/v1")
 app.include_router(reports_router, prefix="/api/v1")
+app.include_router(fx_router, prefix="/api/v1")
 
 
 @app.get("/")

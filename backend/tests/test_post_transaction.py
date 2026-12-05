@@ -104,7 +104,7 @@ def funded_wallets():
                     "metadata": {},
                 },
                 {
-                    "account_id": 7,
+                    "account_id": db.execute(text("SELECT id FROM financial_accounts WHERE account_number = 'SYS-2001'")).scalar_one(),
                     "entry_type": "CREDIT",
                     "amount": "1000.0000",
                     "currency": "INR",

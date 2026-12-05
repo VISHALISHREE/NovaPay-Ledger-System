@@ -1,8 +1,16 @@
+from sqlalchemy import text
+
 from app.database import SessionLocal
 from app.services.account_service import (
     get_active_account,
     AccountValidationError,
 )
+
+
+def _cust001_id(db):
+    return db.execute(text(
+        "SELECT id FROM financial_accounts "
+        "WHERE account_number = 'WALLET-CUST001-INR'")).scalar_one()
 
 
 def test_customer_wallet_exists():
@@ -12,7 +20,7 @@ def test_customer_wallet_exists():
     try:
         account = get_active_account(
             db=db,
-            account_id=20,
+            account_id=_cust001_id(db),
             currency="INR",
         )
 
@@ -31,7 +39,7 @@ def test_incorrect_currency_rejected():
         try:
             get_active_account(
                 db=db,
-                account_id=20,
+                account_id=_cust001_id(db),
                 currency="USD",
             )
             assert False, "Expected currency validation error"

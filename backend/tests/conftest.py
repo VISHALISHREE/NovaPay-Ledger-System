@@ -137,9 +137,11 @@ def wallet_factory():
             db.commit()
 
             if Decimal(balance) > 0:
-                liability_id = db.execute(text("""
-                    SELECT id FROM financial_accounts
-                    WHERE account_number = 'SYS-2001'""")).scalar_one()
+                number = ("SYS-2001" if currency == "INR"
+                          else f"SYS-2001-{currency}")
+                liability_id = db.execute(text(
+                    "SELECT id FROM financial_accounts "
+                    "WHERE account_number = :n"), {"n": number}).scalar_one()
                 post_transaction(
                     db=db,
                     transaction_type="CUSTOMER_DEPOSIT",
