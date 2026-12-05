@@ -1,7 +1,12 @@
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.errors import ApiError
+from app.security import require_admin
+from app.services import report_service, snapshot_service
+from app.utils.dates import parse_bound
 from app.services.trial_balance_service import (
     generate_trial_balance, parse_as_of, reconcile_snapshots,
 )
@@ -25,3 +30,93 @@ def trial_balance(
 def trial_balance_reconciliation(db: Session = Depends(get_db)):
     """Verify the snapshot cache against the ledger and that debits = credits."""
     return reconcile_snapshots(db)
+
+
+def _period(start_date, end_date):
+    start = parse_bound(start_date, "start_date", end_of_day=False)
+    end = parse_bound(end_date, "end_date", end_of_day=True)
+    if start and end and start > end:
+        raise ApiError(422, "VALIDATION_ERROR", "TXN_4220",
+                       "start_date must not be after end_date.",
+                       {"start_date": start_date, "end_date": end_date})
+    return start, end
+
+
+@router.get("/reports/income-statement")
+def income_statement(start_date: str | None = Query(default=None),
+                     end_date: str | None = Query(default=None),
+                     actor: str = Depends(require_admin),
+                     db: Session = Depends(get_db)):
+    """Profit and loss from REVENUE and EXPENSE accounts, per currency (admin)."""
+    start, end = _period(start_date, end_date)
+    return report_service.income_statement(db, start, end)
+
+
+@router.get("/reports/balance-sheet")
+def balance_sheet(as_of_date: str | None = Query(default=None),
+                  actor: str = Depends(require_admin),
+                  db: Session = Depends(get_db)):
+    """Assets, liabilities and equity per currency (admin)."""
+    as_of = parse_bound(as_of_date, "as_of_date", end_of_day=True)
+    return report_service.balance_sheet(db, as_of)
+
+
+@router.get("/reports/account-balances")
+def account_balances(as_of_date: str | None = Query(default=None),
+                     holder: str | None = Query(default=None, pattern="^(CUSTOMER|NOVAPAY)$"),
+                     currency: str | None = Query(default=None, pattern="^[A-Z]{3}$"),
+                     account_code: str | None = Query(default=None, pattern="^[0-9]{4}$"),
+                     page: int = Query(default=1, ge=1),
+                     page_size: int = Query(default=100, ge=1, le=500),
+                     actor: str = Depends(require_admin),
+                     db: Session = Depends(get_db)):
+    """Per-account balances from the ledger (admin, paginated)."""
+    as_of = parse_bound(as_of_date, "as_of_date", end_of_day=True)
+    return report_service.account_balances(db, as_of, holder, currency,
+                                           account_code, page, page_size)
+
+
+@router.post("/reports/snapshots")
+def create_snapshot(actor: str = Depends(require_admin),
+                    db: Session = Depends(get_db)):
+    """Create an immutable snapshot at the current chain head. 201 when
+    created; 200 with `created: false` when one already exists for that position."""
+    row, created = snapshot_service.create_snapshot(db, actor)
+    return JSONResponse(status_code=201 if created else 200,
+                        content={**row, "created": created})
+
+
+@router.get("/reports/snapshots")
+def list_snapshots(page: int = Query(default=1, ge=1),
+                   page_size: int = Query(default=50, ge=1, le=200),
+                   actor: str = Depends(require_admin),
+                   db: Session = Depends(get_db)):
+    return snapshot_service.list_snapshots(db, page, page_size)
+
+
+@router.get("/reports/snapshots/{snapshot_id}")
+def get_snapshot(snapshot_id: str,
+                 account_id: int | None = Query(default=None),
+                 page: int = Query(default=1, ge=1),
+                 page_size: int = Query(default=100, ge=1, le=500),
+                 actor: str = Depends(require_admin),
+                 db: Session = Depends(get_db)):
+    return snapshot_service.get_snapshot(db, _uuid(snapshot_id), account_id, page, page_size)
+
+
+@router.get("/reports/snapshots/{snapshot_id}/verify")
+def verify_snapshot(snapshot_id: str, actor: str = Depends(require_admin),
+                    db: Session = Depends(get_db)):
+    """Recompute from the ledger and compare; the ledger is authoritative."""
+    result = snapshot_service.verify_snapshot(db, _uuid(snapshot_id))
+    return JSONResponse(status_code=200 if result["status"] == "CONSISTENT" else 409,
+                        content=result)
+
+
+def _uuid(value: str):
+    from uuid import UUID
+    try:
+        return UUID(value)
+    except ValueError:
+        raise ApiError(422, "VALIDATION_ERROR", "TXN_4220",
+                       "snapshot_id must be a UUID.", {"snapshot_id": value[:40]})

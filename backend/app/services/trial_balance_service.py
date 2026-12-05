@@ -162,10 +162,19 @@ def reconcile_snapshots(db) -> dict:
         for r in rows
     ]
 
+    currency_mismatches = db.execute(text("""
+        SELECT COUNT(*) FROM ledger_entries l
+        JOIN journal_transactions jt ON jt.journal_id = l.journal_id
+        JOIN financial_accounts fa ON fa.id = l.account_id
+        WHERE jt.status = 'POSTED' AND TRIM(l.currency) <> TRIM(fa.currency)
+    """)).scalar_one()
+
     trial = generate_trial_balance(db, as_of=datetime.now(timezone.utc))
+    ok = not mismatches and trial["balanced"] and currency_mismatches == 0
     return {
-        "status": "OK" if not mismatches and trial["balanced"] else "DISCREPANCY",
+        "status": "OK" if ok else "DISCREPANCY",
         "snapshot_mismatches": mismatches,
+        "currency_mismatches": currency_mismatches,
         "ledger_trial_balance_balanced": trial["balanced"],
         "totals_by_currency": trial["totals_by_currency"],
     }
