@@ -29,7 +29,7 @@ Test names refer to `backend/tests/`.
 | 4 | incident-004 post-mortem | DONE | added in remediation |
 | 5 | Types 5-8 (QR/online merchant, bill, interest accrual) | DONE | `merchant.py`, `bill.py`, `interest.py`; `test_transaction_types.py` |
 | 5 | OpenAPI 3.0 spec `docs/api/openapi.yaml` | DONE | added in remediation, converted from FastAPI's 3.1 output; passes `openapi-spec-validator` 0.9.0; Swagger UI rendering not checked (see `docs/api/openapi-notes.md`) |
-| 5 | Request/response audit logging middleware | PARTIAL | `audit_log.py` logs JSON per request (id, route, status, duration, actor); no request/response bodies by design (`test_middleware_excludes_sensitive_data`); no transaction-level fields |
+| 5 | Request/response audit logging middleware | PARTIAL | `audit_log.py` logs JSON per request (id, route, status, duration, actor); no request/response bodies by design (`test_middleware_excludes_sensitive_data`). Its `actor` is the raw `X-User-Id` header (see submission-notes F1). Transaction-level fields are emitted separately by `transaction_executor._log` as a structured `transaction` event (transaction id, type, status, user id, idempotency key, account ids, duration, error); *corrected in P1 Step 2 Stage 1, the earlier text said there were none* |
 | 5 | 200+ random transactions across 8 types keep the trial balance balanced | PARTIAL | covered by the 150-transaction test and the 500/1000 mixed runs; no run restricted to exactly types 1-8 |
 | 5 | This checklist | DONE | this file |
 

@@ -1,0 +1,115 @@
+# ADR-008: Transaction lifecycle, entry-level status, scheduling and recorded deviations
+
+**Status:** Accepted (design approved in P1 Step 2). Implementation proceeds in stages; each section below says
+whether it is **implemented**, **planned (stage N)** or **documented deviation**. Nothing in this ADR is claimed
+as implemented unless marked so.
+
+## Context
+Spec A4.1 lists the lifecycle INITIATED, PROCESSING, POSTED, FAILED, REJECTED, REVERSAL_PENDING, REVERSED.
+Spec A2.3 gives `ledger_entries.status` as PENDING/POSTED/REVERSED ("once POSTED, only REVERSED is allowed").
+Ledger entries are immutable (triggers `prevent_ledger_update` / `prevent_ledger_delete`) and hash-chained, so a
+mutable status column on `ledger_entries` is incompatible with the design.
+
+Facts about the current code (verified by reading it, and by read-only queries on `novapay_test` before this ADR):
+* `journal_transactions.status` is `DRAFT | POSTED | REVERSED` (check constraint, migration 019). `post_transaction`
+  inserts DRAFT and sets POSTED inside one database transaction. All 36,984 journals in `novapay_test` are POSTED.
+* No code sets a journal to REVERSED. A reversal is a separate `REVERSAL` journal whose `reference_id` is the original,
+  guarded by the unique partial index `uq_one_posted_reversal_per_original`. `is_reversed()` already derives
+  "reversed" from that link.
+* A failed request leaves no journal. Its outcome exists only in `idempotency_keys.status` (PROCESSING / COMPLETED / FAILED).
+* The hash input contains `journal_id, account_id, entry_type, amount, currency, effective_date, created_by,
+  reference_type, reference_id, narrative, metadata, idempotency_key` and the previous hash. It contains no status and no
+  chain position, so a derived status can never affect a hash.
+
+## Decision 1: lifecycle states and where each lives
+| PDF state | Persisted where | Status |
+|---|---|---|
+| INITIATED | Implicit: the request is accepted and the idempotency row is inserted | Documented only |
+| PROCESSING | `idempotency_keys.status = 'PROCESSING'` while the request runs. No journal exists yet | Implemented (pre-existing) |
+| POSTED | `journal_transactions.status = 'POSTED'` and entries exist | Implemented (pre-existing) |
+| FAILED | `idempotency_keys.status = 'FAILED'` with `failure_class = 'FAILED'` | Column planned (Stage 3) |
+| REJECTED | `idempotency_keys.status = 'FAILED'` with `failure_class = 'REJECTED'` | Planned (Stage 3) |
+| REVERSED | **Derived**: a POSTED `REVERSAL` journal references the original. The original row is never updated | View planned (Stage 2) |
+| REVERSAL_PENDING | **Not applicable.** Reversals post immediately in one step; there is no approval workflow. A maker-checker flow was explicitly declined | Documented deviation |
+
+`journal_transactions.status = 'DRAFT'` exists only inside the posting transaction and is never observable by another
+session. `journal_transactions.status = 'REVERSED'` stays permitted by the check constraint (migration 019, which we do not
+change) but **is never written**; REVERSED is always derived, so historical and new journals follow one rule.
+
+### Transition table
+Allowed transitions (anything else is forbidden and must be impossible through the application):
+
+| From | To | Trigger | Persisted change |
+|---|---|---|---|
+| (none) | PROCESSING | accepted request with a new or expired key | insert `idempotency_keys` row |
+| PROCESSING | POSTED | handler succeeds | journal DRAFT→POSTED, entries inserted, key COMPLETED, all or nothing |
+| PROCESSING | REJECTED | `ApiError` with a 4xx business/validation/authorization outcome after the key is acquired | key FAILED, `failure_class=REJECTED` |
+| PROCESSING | FAILED | `ApiError` with 5xx, or an unexpected exception that is still recorded | key FAILED, `failure_class=FAILED` |
+| PROCESSING | (rolled back) | process dies or an unexpected exception rolls back the bookkeeping session | no key row remains (current behaviour, see Decision 5) |
+| FAILED / REJECTED | PROCESSING | retry with the same key and same body | key row re-acquired |
+| POSTED | REVERSED (derived) | a POSTED `REVERSAL` journal referencing it is committed | nothing changes on the original |
+| REVERSED | anything | forbidden | `uq_one_posted_reversal_per_original`, "a reversal cannot be reversed" |
+| POSTED | FAILED, REJECTED, PROCESSING | forbidden | no code path |
+
+Schema/payload validation errors raised before the key is acquired do not create a key row and so have no lifecycle state.
+
+### Failure classification rules (to be implemented and tested in Stage 3, defined here first)
+* **REJECTED**: the system understood the request and refused it by rule. Any `ApiError` with HTTP status 400–499
+  (validation, authorization, not found, insufficient balance, limit exceeded, already reversed, conflict).
+* **FAILED**: the system could not complete a valid request. Any `ApiError` with HTTP status 500–599, and any other
+  failure that the executor records on the key row.
+* Unexpected exceptions that roll back the bookkeeping session leave no key row, so they have no class.
+* `failure_class` is NULL unless `status = 'FAILED'`. Allowed values: `REJECTED`, `FAILED`. A check constraint will enforce both.
+* Rows that are already FAILED when the migration runs are classified from their stored response status code, not guessed:
+  4xx→REJECTED, 5xx→FAILED, and rows with no stored status stay NULL. (Read-only check on `novapay_test` before Stage 3: 3,848 FAILED rows, `response_status` 403 x273, 404 x222, 409 x9, 422 x3,344, so every existing FAILED row would classify as REJECTED and none as FAILED. Stage 3 must re-check before applying.)
+
+## Decision 2: entry-level status is a read-only derived view
+Options considered:
+1. Mutable `status` column with a trigger exception for POSTED→REVERSED. **Rejected**: touches historical rows and weakens immutability.
+2. Derived view over entries, journals and reversal links. **Chosen.**
+3. Append-only status-event table. Valid but redundant, because the reversal journal is already the event.
+
+Design (Stage 2): view `ledger_entries_with_status` exposing every `ledger_entries` column plus `status`:
+* `REVERSED` if a POSTED `REVERSAL` journal has `reference_id` = the entry's `journal_id`;
+* otherwise `POSTED` (entries exist only for POSTED journals);
+* `PENDING` is never produced; it is unobservable because entries are written only when the journal posts.
+Supporting index on `journal_transactions(reference_id)` where `transaction_type = 'REVERSAL' AND status = 'POSTED'`
+(additive; migration 021). No change to `ledger_entries`, its triggers, hashes or chain positions.
+
+Compatibility: every historical entry classifies correctly with no data change; `verify_chain` is unaffected because the
+hash has no status input. The view is read-only and offers no write path.
+
+Remaining deviation: there is still no physical `status` column on `ledger_entries` (A2.3 says "column"). Status is available only through the view.
+
+## Decision 3: scheduling (planned, Stages 4 to 6)
+Docker Compose `scheduler` service, UTC, configurable times; duplicate protection through a `job_runs` table with
+`UNIQUE(job_name, run_date)` (migration 023). End-of-day trial balance first (Stage 5). Nightly FX revaluation runs
+**report-only** (computes and records the proposed adjustment, posts nothing) until the project owner explicitly approves
+unattended posting. The handler's existing once-per-`as_of_date` guard (`ALREADY_REVALUED`) remains the ledger-level backstop.
+
+## Decision 4: stale PROCESSING cleanup is not added speculatively
+A9 asks for a job that marks PROCESSING keys older than 5 minutes as FAILED. ADR-005 argues the job has nothing to clean up
+because the PROCESSING row is held in an uncommitted transaction. Stage 7 will inspect the real transaction boundaries,
+test them (including a real process kill), and report whether a committed stale PROCESSING row can ever exist. A job is
+added only if that evidence shows a real case. Until then this remains an open verification, not a finished claim.
+
+## Decision 5: identity normalisation at the authentication boundary (planned)
+`created_by` is stripped inside `post_transaction` (P1 Step 1), while ownership checks, the ledger key, `idempotency_keys.user_id`
+and the request log's `actor` use the raw header. The fix is to normalise once where the actor is established (strip, then
+validate non-empty and length) and use that value everywhere. Tests will assert that the stored creator, ownership comparison,
+idempotency key and transaction/request logs agree. Scheduled in the stages that touch authentication; recorded here so it is not lost.
+
+## Deviations recorded (unchanged by this ADR unless noted)
+* **Native partitioning of the live `ledger_entries`: documented deviation, not implemented.** No spike, scratch table or
+  migration. Reasons are in ADR-003. The architecture analysis (unique-key rule, hash chain independent of physical placement,
+  table rewrite needed, trigger bypass forbidden) is recorded in the P1 Step 2 report; the decision is to leave it for
+  company approval.
+* **UUID v7: documented deviation.** Identifiers stay UUID v4 (`gen_random_uuid()`), account ids stay BIGINT. Historical ids are not rewritten.
+* **REVERSAL_PENDING: not applicable** (Decision 1).
+* **Parquet:** CSV remains the default archive format. An optional `--format parquet` using an optional `pyarrow` dependency is
+  planned (Stage 8); the application must not require `pyarrow` for normal operation. Until then the cold tier is gzip CSV.
+
+## Consequences
+* Lifecycle vocabulary of the PDF becomes visible through additive read-only surfaces, without touching ledger rows.
+* Two states (INITIATED, REVERSAL_PENDING) have no persisted representation and are documented as such.
+* Journal `REVERSED` remains a permitted but unused value; this is intentional and must not be changed to a write path.
