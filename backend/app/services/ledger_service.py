@@ -249,6 +249,11 @@ def post_transaction(
             "A valid transaction type is required."
         )
 
+    # A whitespace-only creator would satisfy NOT NULL yet identify nobody
+    # (Incident Card 12), so surrounding whitespace is stripped before checking.
+    if isinstance(created_by, str):
+        created_by = created_by.strip()
+
     if not created_by or len(created_by) > 100:
         raise LedgerValidationError(
             "A valid created_by value is required."

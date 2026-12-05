@@ -69,3 +69,22 @@ settlement report; hot-ledger UPDATE/DELETE trigger test; test for missing `crea
 * **Author's declaration (to be completed by the project author):** the PDF requires that the author understands every line and can
   explain it at review. This file cannot make that declaration on the author's behalf. [ ] I have reviewed and can explain the code,
   tests and documents in this repository. Name / date: ____________________
+
+## F. Follow-ups recorded with the P1 Step 1 commit (not yet addressed)
+1. **Raw-header versus normalized identity.** `post_transaction` now strips surrounding whitespace from `created_by`
+   (Incident Card 12 fix). Everywhere else the actor is the raw `X-User-Id` string: ownership checks compare it
+   unstripped with `financial_accounts.owner_reference`, the ledger idempotency key is `"<raw user>:<key>:g<n>"`,
+   `idempotency_keys.user_id` stores the raw value, and the request log's `actor` field is the raw header. Consequence: a padded
+   id such as `" alice "` is stored on ledger rows as `alice` but is authorised, keyed and logged as `" alice "`. Whitespace-only
+   ids are now refused (tested), but the two representations can still differ for padded ids. Proper fix: normalise (strip, then
+   validate) once at authentication, before any other use, and add a test that the stored creator, the owner comparison and the log
+   agree. In JWT mode the subject comes from the verified token, so only header mode is affected.
+2. **Transaction logging statements in earlier P0 documents are inaccurate.** `docs/reviews/phase1-checklist.md` and the earlier
+   audit said there are no transaction-level log fields. `transaction_executor._log` does emit a structured `transaction` event
+   (journal id, type, status, user, idempotency key, account ids, duration, error); only the per-request `api_request` log lacks
+   those fields and takes its actor from the raw header. The documents should be corrected.
+3. **Host-timezone sensitivity of older tests.** Tests that use `date.today()` (for example interest accrual) fail on a machine
+   whose local date is ahead of UTC (observed between 00:00 and about 05:30 IST); the application validates against UTC. The Docker
+   suite runs in UTC and is unaffected. New P1 tests use the UTC date; the older ones were left unchanged.
+4. **Unproven by tests.** A real process kill during a request (the interrupted-request tests simulate it by raising at one
+   step), and TRUNCATE behaviour on `ledger_entries` (deliberately not attempted).
