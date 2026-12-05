@@ -1,10 +1,9 @@
 from fastapi import APIRouter, Body, Depends, Header, Request, Response
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.errors import not_found, unauthenticated
-from app.models.ledger import JournalTransaction
+from app.security import authorize_journal, require_actor
 from app.services.transaction_executor import process_transaction, render_journal
 from app.services.transactions import REGISTRY
 
@@ -64,25 +63,18 @@ def reverse_transaction_api(
 
 
 @router.get("/transactions/{journal_id}")
-def get_transaction(journal_id: str, db: Session = Depends(get_db)):
-    from uuid import UUID
+def get_transaction(journal_id: str, db: Session = Depends(get_db),
+                    actor: str = Depends(require_actor)):
+    """Participant (poster or owner of a customer account on the journal) or administrative actor.
+    Everyone else gets the same 404 as for a journal that does not exist."""
 
-    try:
-        parsed = UUID(journal_id)
-    except ValueError:
-        raise not_found("TRANSACTION_NOT_FOUND", "Transaction not found.")
-
-    exists = db.execute(
-        select(JournalTransaction.journal_id).where(
-            JournalTransaction.journal_id == parsed)
-    ).scalar_one_or_none()
-    if exists is None:
-        raise not_found("TRANSACTION_NOT_FOUND", "Transaction not found.")
+    parsed = authorize_journal(db, actor, journal_id)
     return render_journal(db, parsed)
 
 
 @router.get("/transaction-types")
-def list_transaction_types():
+def list_transaction_types(actor: str = Depends(require_actor)):
+    """Registry + payload schemas. Not sensitive, but requires an authenticated actor (no anonymous API mapping)."""
     return [
         {"number": h.type_number, "transaction_type": h.transaction_type,
          "title": h.title,

@@ -50,13 +50,13 @@ def assert_balanced(body):
 
 
 def balance(client, account_id):
-    return Decimal(client.get(f"/api/v1/accounts/{account_id}/balance").json()["balance"])
+    return Decimal(client.get(f"/api/v1/accounts/{account_id}/balance", headers={"X-User-Id": "ADMIN_test_reader"}).json()["balance"])
 
 
 # ---------------------------------------------------------------- basics
 
 def test_registry_lists_types(client):
-    r = client.get("/api/v1/transaction-types")
+    r = client.get("/api/v1/transaction-types", headers={"X-User-Id": "ADMIN_test_reader"})
     assert r.status_code == 200
     assert [t["number"] for t in r.json()][:4] == [1, 2, 3, 4]
 
@@ -83,7 +83,7 @@ def test_unknown_transaction_type(client):
 
 
 def test_unknown_balance_account_404(client):
-    assert client.get("/api/v1/accounts/99999999/balance").status_code == 404
+    assert client.get("/api/v1/accounts/99999999/balance", headers={"X-User-Id": "ADMIN_test_reader"}).status_code == 404
 
 
 # ------------------------------------------------------------- deposit (1)
@@ -96,7 +96,8 @@ def test_bank_deposit_posts_balanced_entries(client, wallet_factory):
     assert body["status"] == "POSTED" and len(body["entries"]) == 2
     assert_balanced(body)
     assert balance(client, wallet) == Decimal("2500.5000")
-    assert client.get(f"/api/v1/transactions/{body['journal_id']}").json() == body
+    assert client.get(f"/api/v1/transactions/{body['journal_id']}",
+                      headers={"X-User-Id": "ADMIN_test_reader"}).json() == body
 
 
 @pytest.mark.parametrize("override,expected_type", [

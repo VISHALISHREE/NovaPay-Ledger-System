@@ -72,11 +72,11 @@ def test_snapshots_are_immutable(usd_inr):
 
 
 def test_get_rate_and_current(client, usd_inr):
-    r = client.get(f"/api/v1/fx/rates/{usd_inr['snapshot_id']}")
+    r = client.get(f"/api/v1/fx/rates/{usd_inr['snapshot_id']}", headers={"X-User-Id": "ADMIN_test_reader"})
     assert r.status_code == 200 and r.json()["rate"] == usd_inr["rate"]
-    cur = client.get("/api/v1/fx/rates/current?base=USD&quote=INR")
+    cur = client.get("/api/v1/fx/rates/current?base=USD&quote=INR", headers={"X-User-Id": "ADMIN_test_reader"})
     assert cur.json()["snapshot_id"] == usd_inr["snapshot_id"]
-    assert client.get("/api/v1/fx/rates/current?base=USD&quote=JPY").status_code == 404
+    assert client.get("/api/v1/fx/rates/current?base=USD&quote=JPY", headers={"X-User-Id": "ADMIN_test_reader"}).status_code == 404
 
 
 # ------------------------------------------------------------- conversion
@@ -91,7 +91,7 @@ def test_spec_example_usd_100_at_83_42(client, wallet_factory, usd_inr):
     assert balance(client, usd) == Decimal("0.0000")
     assert balance(client, inr) == Decimal("8300.2900")
 
-    rec = client.get(f"/api/v1/fx/conversions/{r.json()['journal_id']}").json()
+    rec = client.get(f"/api/v1/fx/conversions/{r.json()['journal_id']}", headers={"X-User-Id": "ADMIN_test_reader"}).json()
     assert Decimal(rec["gross_target_amount"]) == Decimal("8342.0000")
     assert Decimal(rec["markup_amount"]) == Decimal("41.7100")
     assert Decimal(rec["net_target_amount"]) == Decimal("8300.2900")
@@ -233,7 +233,7 @@ def test_revaluation_future_date_rejected(client):
 
 def test_currency_exposure_report(client, wallet_factory, usd_inr):
     wallet_factory(currency="USD", balance="25")
-    r = client.get("/api/v1/reports/currency-exposure")
+    r = client.get("/api/v1/reports/currency-exposure", headers={"X-User-Id": "ADMIN_test_reader"})
     assert r.status_code == 200
     body = r.json()
     cur = {c["currency"]: c for c in body["currencies"]}

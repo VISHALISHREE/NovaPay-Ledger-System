@@ -86,6 +86,8 @@ def actor_from_claims(claims: dict) -> str:
         raise AuthError("Invalid subject.")
     if sub.upper().startswith(config.PRIVILEGED_ACTOR_PREFIXES):
         raise AuthError("Invalid subject.")                      # no self-escalation by name
+    if sub.upper() == "NOVAPAY_SYSTEM":
+        raise AuthError("Invalid subject.")                      # would match the owner of every system account
     roles = claims.get("roles", [])
     roles = roles if isinstance(roles, list) else []
     if config.JWT_ADMIN_ROLE in roles:

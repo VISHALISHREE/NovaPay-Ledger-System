@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.errors import forbidden, not_found, service_unavailable, unauthenticated
 from app.services import fx_service
+from app.security import authorize_journal, require_actor, require_admin
 from app.services.transactions.common import is_privileged
 from app.utils.circuit_breaker import CircuitOpenError
 
@@ -71,7 +72,8 @@ def ingest_rate(body: RateIn, x_user_id: str | None = Header(default=None),
 @router.get("/fx/rates/current")
 def current_rate(base: str = Query(pattern=r"^[A-Z]{3}$"),
                  quote: str = Query(pattern=r"^[A-Z]{3}$"),
-                 db: Session = Depends(get_db)):
+                 db: Session = Depends(get_db), actor: str = Depends(require_actor)):
+    """Market rate data (no customer information): any authenticated actor."""
     snap = fx_service.latest_snapshot(db, base, quote)
     if snap is None:
         raise not_found("RATE_NOT_FOUND", f"No rate for {base}/{quote}.")
@@ -79,7 +81,9 @@ def current_rate(base: str = Query(pattern=r"^[A-Z]{3}$"),
 
 
 @router.get("/fx/rates/{snapshot_id}")
-def get_rate(snapshot_id: UUID, db: Session = Depends(get_db)):
+def get_rate(snapshot_id: UUID, db: Session = Depends(get_db),
+             actor: str = Depends(require_actor)):
+    """Market rate data (no customer information): any authenticated actor."""
     snap = db.execute(text("SELECT * FROM exchange_rate_snapshots "
                            "WHERE snapshot_id = :i"), {"i": snapshot_id}).mappings().first()
     if snap is None:
@@ -88,8 +92,11 @@ def get_rate(snapshot_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.get("/fx/conversions/{journal_id}")
-def get_conversion(journal_id: UUID, db: Session = Depends(get_db)):
-    """FX audit record for a conversion journal."""
+def get_conversion(journal_id: UUID, db: Session = Depends(get_db),
+                   actor: str = Depends(require_actor)):
+    """FX audit record for a conversion journal: participant or administrative actor
+    (same policy and the same 404 as GET /transactions/{id})."""
+    authorize_journal(db, actor, journal_id)
     row = db.execute(text("SELECT * FROM fx_conversions WHERE journal_id = :j"),
                      {"j": journal_id}).mappings().first()
     if row is None:
@@ -99,6 +106,6 @@ def get_conversion(journal_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.get("/reports/currency-exposure")
-def currency_exposure(db: Session = Depends(get_db)):
-    """Balances per currency with INR-equivalent at current valid rates."""
+def currency_exposure(db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    """Balances per currency with INR-equivalent at current valid rates (institution-wide: admin only)."""
     return fx_service.currency_exposure(db)

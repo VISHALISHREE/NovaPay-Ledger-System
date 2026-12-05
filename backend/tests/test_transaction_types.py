@@ -609,7 +609,7 @@ def test_account_closure_sweeps_and_closes(client, wallet_factory):
     assert r.status_code == 201 and len(r.json()["entries"]) == 2
     assert_balanced(r.json())
     assert balance(client, w) == 0
-    assert client.get(f"/api/v1/accounts/{w}/balance").json()["status"] == "CLOSED"
+    assert client.get(f"/api/v1/accounts/{w}/balance", headers={"X-User-Id": "ADMIN_test_reader"}).json()["status"] == "CLOSED"
     assert post(client, u, deposit_body(w, "10")).status_code == 422     # no longer active
 
 

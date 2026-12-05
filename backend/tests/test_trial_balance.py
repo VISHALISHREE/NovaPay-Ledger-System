@@ -20,7 +20,7 @@ from tests.test_api_transactions import (
 def test_trial_balance_endpoint_shape_and_balance(client, wallet_factory):
     wallet, owner = wallet_factory()
     post(client, owner, deposit_body(wallet, "123.45"))
-    r = client.get("/api/v1/trial-balance")
+    r = client.get("/api/v1/trial-balance", headers={"X-User-Id": "ADMIN_test_reader"})
     assert r.status_code == 200
     body = r.json()
     assert body["balanced"] is True and body["source"] == "balance_snapshots"
@@ -49,18 +49,18 @@ def test_snapshot_and_ledger_trial_balance_agree(client, wallet_factory):
 def test_as_of_date_filters_history(client, wallet_factory):
     wallet, owner = wallet_factory()
     post(client, owner, deposit_body(wallet, "100"))
-    old = client.get("/api/v1/trial-balance", params={"as_of_date": "2000-01-01"})
+    old = client.get("/api/v1/trial-balance", params={"as_of_date": "2000-01-01"}, headers={"X-User-Id": "ADMIN_test_reader"})
     assert old.status_code == 200
     assert all(a["total_debits"] == "0.0000" for a in old.json()["accounts"])
     assert old.json()["balanced"] is True
     assert client.get("/api/v1/trial-balance",
-                      params={"as_of_date": "garbage"}).status_code == 400
+                      params={"as_of_date": "garbage"}, headers={"X-User-Id": "ADMIN_test_reader"}).status_code == 400
 
 
 def test_reconciliation_endpoint_is_clean(client, wallet_factory):
     wallet, owner = wallet_factory(balance="50")
     post(client, owner, withdraw_body(wallet, "5"))
-    r = client.get("/api/v1/trial-balance/reconciliation")
+    r = client.get("/api/v1/trial-balance/reconciliation", headers={"X-User-Id": "ADMIN_test_reader"})
     assert r.status_code == 200
     assert r.json()["status"] == "OK", r.json()["snapshot_mismatches"]
 
@@ -85,7 +85,7 @@ def test_failed_posting_leaves_no_snapshot_trace(client, wallet_factory):
     wallet, owner = wallet_factory(balance="10")
     r = post(client, owner, withdraw_body(wallet, "999"))
     assert r.status_code == 422
-    assert client.get("/api/v1/trial-balance/reconciliation").json()["status"] == "OK"
+    assert client.get("/api/v1/trial-balance/reconciliation", headers={"X-User-Id": "ADMIN_test_reader"}).json()["status"] == "OK"
 
 
 @pytest.mark.parametrize("seed", [1, 2])

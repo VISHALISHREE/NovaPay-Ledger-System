@@ -179,7 +179,7 @@ def test_system_account_statements_use_their_normal_side(client):
         s = stmt(client, acct, ADMIN, page_size=5).json()
         assert s["account"]["normal_side"] == side
         assert s["closing_balance"] == client.get(
-            f"/api/v1/accounts/{acct}/balance").json()["balance"]
+            f"/api/v1/accounts/{acct}/balance", headers={"X-User-Id": "ADMIN_test_reader"}).json()["balance"]
 
 
 def test_statement_after_refund_and_reversal(client, wallet_factory):
@@ -440,7 +440,7 @@ def test_balance_sheet_balances_per_currency_and_keeps_wallets_as_assets(client,
 
 def test_balance_sheet_matches_trial_balance(client, funded_wallets):
     bs = {c["currency"]: c for c in bsheet(client)["currencies"]}
-    tb = client.get("/api/v1/trial-balance", params={"as_of_date": now().date().isoformat()}).json()
+    tb = client.get("/api/v1/trial-balance", params={"as_of_date": now().date().isoformat()}, headers={"X-User-Id": "ADMIN_test_reader"}).json()
     assert tb["balanced"]
     for cur, c in bs.items():
         assets = sum(D(a["balance"]) for a in tb["accounts"]
@@ -536,7 +536,7 @@ def test_unposted_journals_are_excluded_from_every_report(rb, wallet_factory):
 # ============================================================ reconciliation
 
 def test_reconciliation_clean_on_real_ledger(client, funded_wallets):
-    r = client.get("/api/v1/trial-balance/reconciliation").json()
+    r = client.get("/api/v1/trial-balance/reconciliation", headers={"X-User-Id": "ADMIN_test_reader"}).json()
     assert r["status"] == "OK" and r["currency_mismatches"] == 0
     assert r["snapshot_mismatches"] == [] and r["ledger_trial_balance_balanced"]
 
@@ -581,11 +581,11 @@ def test_trial_balance_per_account_and_ledger_wins_over_snapshots(client, wallet
     rows = client.get("/api/v1/reports/account-balances", headers=A,
                       params={"holder": "CUSTOMER", "account_code": "1001", "page_size": 500}).json()
     assert rows["total_accounts"] >= 1
-    ledger = client.get(f"/api/v1/accounts/{w}/balance").json()["balance"]
+    ledger = client.get(f"/api/v1/accounts/{w}/balance", headers={"X-User-Id": "ADMIN_test_reader"}).json()["balance"]
     # the snapshot cache and the as-of ledger path agree
-    snap = client.get("/api/v1/trial-balance").json()
+    snap = client.get("/api/v1/trial-balance", headers={"X-User-Id": "ADMIN_test_reader"}).json()
     led = client.get("/api/v1/trial-balance",
-                     params={"as_of_date": (now() + timedelta(days=1)).date().isoformat()}).json()
+                     params={"as_of_date": (now() + timedelta(days=1)).date().isoformat()}, headers={"X-User-Id": "ADMIN_test_reader"}).json()
     assert snap["totals_by_currency"] == led["totals_by_currency"]
     assert ledger == "75.0000"
 
@@ -709,7 +709,7 @@ def test_snapshot_api_validation_and_auth(client):
 def test_exposure_values_rates_and_holder_split(client, wallet_factory):
     assert put_rate(client, "USD", "INR", "83.42").status_code == 201
     wallet_factory(currency="USD", balance="25")
-    body = client.get("/api/v1/reports/currency-exposure").json()
+    body = client.get("/api/v1/reports/currency-exposure", headers={"X-User-Id": "ADMIN_test_reader"}).json()
     cur = {c["currency"]: c for c in body["currencies"]}
     usd = cur["USD"]
     assert usd["rate_status"] == "VALID" and usd["rate_to_inr"] == "83.42000000"
@@ -742,20 +742,20 @@ def test_exposure_stale_rate_is_reported_not_guessed(client, wallet_factory):
     assert r.status_code == 201
     try:
         usd = {c["currency"]: c for c in
-               client.get("/api/v1/reports/currency-exposure").json()["currencies"]}["USD"]
+               client.get("/api/v1/reports/currency-exposure", headers={"X-User-Id": "ADMIN_test_reader"}).json()["currencies"]}["USD"]
         assert usd["rate_status"] == "STALE_RATE"
         assert usd["rate_to_inr"] is None and usd["inr_equivalent"] is None
     finally:
         assert put_rate(client, "USD", "INR", "83.42").status_code == 201
     usd = {c["currency"]: c for c in
-           client.get("/api/v1/reports/currency-exposure").json()["currencies"]}["USD"]
+           client.get("/api/v1/reports/currency-exposure", headers={"X-User-Id": "ADMIN_test_reader"}).json()["currencies"]}["USD"]
     assert usd["rate_status"] == "VALID"
 
 
 def test_exposure_missing_pair_is_reported(client, wallet_factory):
     wallet_factory(currency="EUR", balance="7")
     eur = {c["currency"]: c for c in
-           client.get("/api/v1/reports/currency-exposure").json()["currencies"]}.get("EUR")
+           client.get("/api/v1/reports/currency-exposure", headers={"X-User-Id": "ADMIN_test_reader"}).json()["currencies"]}.get("EUR")
     if eur is None:
         pytest.skip("EUR not configured")
     assert eur["rate_status"] in ("VALID", "RATE_NOT_FOUND", "STALE_RATE")

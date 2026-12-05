@@ -61,7 +61,7 @@ External identity provider and key management; TLS termination; rate limiting/WA
 | # | Issue | Severity |
 |---|---|---|
 | K1 | **Unauthenticated/unauthorised read endpoints** (verified live, 200 with no header): trial-balance, reconciliation (also writes a status row), `GET /transactions/{id}`, `GET /accounts/{id}/balance`, currency-exposure, FX reads, transaction-types, health/database | **High** - blocks any non-trusted-network exposure |
-| K2 | Early git history (`e566ebb`, removed in `e525eb0`) contains the default dev DB password `REDACTED_DEV_PASSWORD`, and the live compose database still uses it. No git remote exists, so nothing was pushed. History not rewritten (your decision) | Medium - rotate before any push/deploy |
+| K2 | Early git history (`e566ebb`, removed in `e525eb0`) contained the project's default development DB password, and the live compose database still uses it. No git remote exists, so nothing was pushed. History not rewritten (your decision) | Medium - rotate before any push/deploy |
 | K3 | Header-mode default (`X-User-Id` trusted) in compose; JWT mode is HS256-only with a shared secret, no revocation | Medium |
 | K4 | Throughput bounded by one chain lock: ~23 postings/s measured | Design limit |
 | K5 | One historical chain-position gap acknowledged in `novapay_test` (cause fixed by migration 018) | Low, disclosed |

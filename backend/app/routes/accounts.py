@@ -6,15 +6,19 @@ from app.database import get_db
 from app.errors import ApiError, forbidden, not_found, unauthenticated
 from app.services import report_service
 from app.services.balance_service import get_normal_balance
-from app.services.transactions.common import is_privileged
+from app.security import authorize_account, require_actor
 from app.utils.dates import parse_bound
 
 router = APIRouter(tags=["Accounts"])
 
 
 @router.get("/accounts/{account_id}/balance")
-def account_balance(account_id: int, db: Session = Depends(get_db)):
-    """Balance on the account's normal side, from POSTED ledger entries."""
+def account_balance(account_id: int, db: Session = Depends(get_db),
+                    actor: str = Depends(require_actor)):
+    """Balance on the account's normal side, from POSTED ledger entries.
+    Owner or administrative actor only."""
+
+    authorize_account(db, actor, account_id)
 
     info = get_normal_balance(db, account_id)
     if info is None:
@@ -38,13 +42,11 @@ def account_balance(account_id: int, db: Session = Depends(get_db)):
 
 def _authorise_statement(db, account_id, x_user_id):
     """Owner of the account, or an administrative actor. System accounts are
-    administrative only (their owner_reference is NOVAPAY_SYSTEM)."""
+    administrative only. Shared policy: app.security.authorize_account."""
 
     if not x_user_id or not x_user_id.strip():
         raise unauthenticated("X-User-Id header is required.")
-    acct = report_service._account(db, account_id)          # 404 if missing
-    if not is_privileged(x_user_id) and acct["owner_reference"] != x_user_id:
-        raise forbidden("You may only view statements for your own accounts.")
+    authorize_account(db, x_user_id, account_id)
 
 
 def _range(start_date, end_date):

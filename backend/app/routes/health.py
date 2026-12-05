@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.security import require_admin
 from app.database import get_db
 from app.services import archive_service
 
@@ -43,6 +44,7 @@ def health(db: Session = Depends(get_db)):
 
 
 @router.get("/health/database")
-def database_health(db: Session = Depends(get_db)):
+def database_health(db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    """Internal monitoring probe: administrative/system actors only. The public liveness probe is /health."""
     db.execute(text("SELECT 1"))
     return {"status": "ok", "database": "postgresql"}

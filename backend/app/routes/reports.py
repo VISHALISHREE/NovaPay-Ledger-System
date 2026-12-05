@@ -21,14 +21,27 @@ def trial_balance(
         description="ISO date (end of that UTC day) or datetime. "
                     "Omit for the current state (read from balance snapshots)."),
     db: Session = Depends(get_db),
+    actor: str = Depends(require_admin),
 ):
-    """Trial balance by Chart-of-Accounts code and currency."""
+    """Trial balance by Chart-of-Accounts code and currency (institution-wide: admin only)."""
     return generate_trial_balance(db, parse_as_of(as_of_date))
 
 
 @router.get("/trial-balance/reconciliation")
-def trial_balance_reconciliation(db: Session = Depends(get_db)):
-    """Verify the snapshot cache against the ledger and that debits = credits."""
+def trial_balance_reconciliation(db: Session = Depends(get_db),
+                                 actor: str = Depends(require_admin)):
+    """Verify the snapshot cache against the ledger and that debits = credits.
+    READ-ONLY (admin only): nothing is written. To record the outcome use
+    POST /trial-balance/reconciliation/runs."""
+    result = reconcile_snapshots(db, record=False)
+    db.rollback()                       # belt and braces: a GET never leaves anything behind
+    return result
+
+
+@router.post("/trial-balance/reconciliation/runs", status_code=201)
+def record_reconciliation_run(db: Session = Depends(get_db),
+                              actor: str = Depends(require_admin)):
+    """Run the reconciliation AND record the outcome in system_checks (read by GET /health). Admin only."""
     result = reconcile_snapshots(db, record=True)
     db.commit()
     return result

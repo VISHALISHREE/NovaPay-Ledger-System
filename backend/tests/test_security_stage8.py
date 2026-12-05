@@ -95,10 +95,11 @@ def test_jwt_issuer_and_audience_enforced(monkeypatch):
     c = TestClient(create_app(auth_mode="jwt", jwt_secret=SECRET), raise_server_exceptions=False)
     url = "/api/v1/accounts/1/balance"
     ok = jwt(iss="idp.example", aud="novapay")
-    assert c.get(url, headers=bearer(ok)).status_code in (200, 404)
+    # authenticated (token accepted) but a non-admin may not read system account 1 -> 403, never 401
+    assert c.get(url, headers=bearer(ok)).status_code == 403
     assert c.get(url, headers=bearer(jwt(iss="evil", aud="novapay"))).status_code == 401
     assert c.get(url, headers=bearer(jwt(iss="idp.example", aud="other"))).status_code == 401
-    assert c.get(url, headers=bearer(jwt(iss="idp.example", aud=["x", "novapay"]))).status_code in (200, 404)
+    assert c.get(url, headers=bearer(jwt(iss="idp.example", aud=["x", "novapay"]))).status_code == 403
 
 
 def test_jwt_end_to_end_owner_statement(jwt_client, wallet_factory):

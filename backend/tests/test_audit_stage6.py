@@ -550,14 +550,14 @@ def test_middleware_failure_never_breaks_request(client, monkeypatch):
     def boom(_msg):
         raise RuntimeError("log sink down")
     monkeypatch.setattr("app.audit_log.audit_logger.info", boom)
-    r = client.get("/api/v1/accounts/1/balance")
+    r = client.get("/api/v1/accounts/1/balance", headers={"X-User-Id": "ADMIN_test_reader"})
     assert r.status_code in (200, 404)      # request unaffected
     assert "X-Request-ID" in r.headers
 
 
 def test_middleware_does_not_alter_responses(client, wallet_factory):
     w, u = wallet_factory(balance="100")
-    r = client.get(f"/api/v1/accounts/{w}/balance")
+    r = client.get(f"/api/v1/accounts/{w}/balance", headers={"X-User-Id": "ADMIN_test_reader"})
     assert r.status_code == 200 and Decimal(r.json()["balance"]) == Decimal("100")
 
 
