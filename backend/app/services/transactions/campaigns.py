@@ -282,7 +282,11 @@ class RewardGrantHandler(TransactionHandler):
             line(system_account_id(db, "2040", cur), "CREDIT", value, cur,
                  "Rewards liability", t, **meta),
         ]
-        return BuiltTransaction(entries, f"Grant {p.points} points: {p.reason}")
+        # The points row (finalize) references the wallet by FK; lock it with the
+        # other accounts, BEFORE the chain lock, to keep one global lock order
+        # (found as a deadlock by the Stage 8 stress test).
+        return BuiltTransaction(entries, f"Grant {p.points} points: {p.reason}",
+                                extra_lock_ids=[wallet.id])
 
     def finalize(self, db, p, built, journal_id):
         db.execute(text(

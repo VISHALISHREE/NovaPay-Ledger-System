@@ -154,7 +154,7 @@ class LedgerEntry(Base):
 
     chain_position: Mapped[int] = mapped_column(
         BigInteger,
-        Identity(always=True),
+        Identity(always=False),
         nullable=False,
         unique=True,
     )

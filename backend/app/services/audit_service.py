@@ -89,16 +89,38 @@ def _new_formats():
     return {"CANONICAL": 0, **{f"LEGACY_SCALE_{i}": 0 for i in range(5)}}
 
 
-def check_chain_entries(entries, previous_hash=None, previous_position=0):
+def acknowledged_gaps(db):
+    """Operator-acknowledged benign gaps as {(first_missing, last_missing)}.
+    Tolerant of an absent table / exhausted test doubles (returns empty)."""
+
+    try:
+        rows = db.execute(text(
+            "SELECT gap_start, gap_end FROM chain_gap_acknowledgements")).all()
+        return {(int(a), int(b)) for a, b in rows}
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return set()
+
+
+def check_chain_entries(entries, previous_hash=None, previous_position=0,
+                        acknowledged=frozenset()):
     """Pure verification of an ordered run of ledger entries.
 
     `previous_hash` / `previous_position` describe the entry immediately before
     the run (None / 0 for the start of the ledger). Nothing is written.
-    Returns (errors, verified_entries, formats, last_position, last_hash,
-    scanned).
+    A position gap is accepted ONLY if its exact range is in `acknowledged`; the
+    hash link across the gap is still verified, so a deleted entry cannot hide
+    behind an acknowledgement. Returns (errors, verified_entries, formats,
+    last_position, last_hash, scanned); acknowledged gaps seen are available via
+    check_chain_entries.seen_gaps of the last call (list of (start, end)).
     """
 
     errors = []
+    seen_gaps = []
+    check_chain_entries.seen_gaps = seen_gaps
     formats = _new_formats()
     verified = scanned = 0
     expected_previous_hash = previous_hash
@@ -109,7 +131,9 @@ def check_chain_entries(entries, previous_hash=None, previous_position=0):
         scanned += 1
         position = entry.chain_position
 
-        if position != last_position + 1:
+        if position != last_position + 1 and (last_position + 1, position - 1) in acknowledged:
+            seen_gaps.append((last_position + 1, position - 1))
+        elif position != last_position + 1:
             errors.append({
                 "type": "INVALID_CHAIN_POSITION",
                 "chain_position": position,
@@ -180,7 +204,7 @@ def verify_ledger_integrity(db):
         }
 
     (errors, verified, formats, last_position, last_hash,
-     _scanned) = check_chain_entries(entries)
+     _scanned) = check_chain_entries(entries, acknowledged=acknowledged_gaps(db))
 
     if chain_state.last_position != last_position:
         errors.append({
@@ -243,6 +267,8 @@ def verify_chain(db, start=None, end=None, batch_size=5000):
     formats = _new_formats()
     anchor = None
     span = None
+    gaps_seen = []
+    acked = acknowledged_gaps(db)
 
     if first is not None:
         anchor_position, anchor_hash = 0, None
@@ -269,8 +295,9 @@ def verify_chain(db, start=None, end=None, batch_size=5000):
                 .execution_options(yield_per=batch_size))
         stream = db.execute(stmt).scalars()
         errs, verified, formats, _lp, _lh, scanned = check_chain_entries(
-            stream, anchor_hash, anchor_position)
+            stream, anchor_hash, anchor_position, acknowledged=acked)
         errors.extend(errs)
+        gaps_seen = list(check_chain_entries.seen_gaps)
         span = {"from": first, "to": last}
 
     # Chain state vs the table-wide tail (independent of the date range).
@@ -311,6 +338,7 @@ def verify_chain(db, start=None, end=None, batch_size=5000):
         "last_position": tail_position,
         "last_hash": tail_hash,
         "chain_state_checked": state is not None,
+        "acknowledged_gaps": [{"first_missing": a, "last_missing": b} for a, b in gaps_seen],
         "verification_formats": formats,
         **_summarise(errors),
         "errors": errors,

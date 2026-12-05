@@ -258,12 +258,17 @@ def verify_archive(db, year: int, month: int) -> dict:
             errors.append({"type": "HASH_MISMATCH", "chain_position": r["chain_position"],
                            "message": "stored hash does not recompute from the archived row"})
 
+    # Predecessor is position-1, or - only when an operator-acknowledged gap ends
+    # at position-1 (migration 018) - the entry just before that gap.
     broken = db.execute(text("""
         SELECT a.chain_position FROM ledger_entries_archive a
+        LEFT JOIN chain_gap_acknowledgements g ON g.gap_end = a.chain_position - 1
         LEFT JOIN LATERAL (
-            SELECT hash FROM ledger_entries WHERE chain_position = a.chain_position - 1
+            SELECT hash FROM ledger_entries
+              WHERE chain_position = COALESCE(g.gap_start, a.chain_position) - 1
             UNION ALL
-            SELECT hash FROM ledger_entries_archive WHERE chain_position = a.chain_position - 1
+            SELECT hash FROM ledger_entries_archive
+              WHERE chain_position = COALESCE(g.gap_start, a.chain_position) - 1
             LIMIT 1) p ON TRUE
         WHERE a.effective_date >= :s AND a.effective_date < :e
           AND COALESCE(TRIM(p.hash), '') <> COALESCE(TRIM(a.previous_hash), '')

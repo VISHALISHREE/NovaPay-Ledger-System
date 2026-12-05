@@ -464,7 +464,12 @@ def post_transaction(
                 previous_hash,
             )
 
+            # Position comes from the chain row we hold FOR UPDATE, so a
+            # rollback also rolls the allocation back (no gaps; migration 018).
+            next_position = chain_state.last_position + 1
+
             ledger_entry = LedgerEntry(
+                chain_position=next_position,
                 journal_id=journal.journal_id,
                 account_id=int(entry["account_id"]),
                 entry_type=entry["entry_type"],
@@ -483,7 +488,7 @@ def post_transaction(
 
             db.add(ledger_entry)
 
-            # Flush obtains database-generated chain position.
+            # Flush writes the entry with its explicit chain position.
 
             db.flush()
 
