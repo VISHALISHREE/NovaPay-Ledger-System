@@ -10,3 +10,62 @@ Running list (the specification states Part A / Part C contain deliberate errors
 | 4 | A7.2 | Partitioned DDL uses `account_id UUID` | `financial_accounts.id` is BIGINT (existing FKs) |
 | 5 | A9.1 | Partial unique index with `NOW()` | Not valid PostgreSQL; generation rotation (ADR-005) |
 | 6 | A3.2 | Five-line FX example does not balance as printed (and omits the customer liability) | Eight-line, per-currency balanced pattern plus a 4003 markup line (Stage 5, `services/transactions/fx.py`); revaluation to 4020 per ADR-007 |
+
+---
+*Sections below were added in the final compliance remediation (P0). The table above is unchanged.*
+
+## A. Part A deliberate errors and corrections (consolidated)
+The six rows above are the errors found while implementing. Their corrections are implemented, not only documented:
+#1 and #2 in `services/transactions/p2p.py` and `common.py` (tests `test_transaction_types.py`, `test_refunds.py`), #3 in
+`trial_balance_service.py` (`test_trial_balance.py`), #4 in the BIGINT account ids (migration 001), #5 in ADR-005 and
+`transaction_executor.py` (`test_expired_key_creates_new_transaction`), #6 in `services/transactions/fx.py` (`test_fx.py`).
+No other Part A errors have been identified. This list is not claimed to be exhaustive.
+
+## B. Part C case-study decisions
+Full analysis with an implemented/partial/proposal tag for every answer: `docs/case-studies/part-c-analysis.md`. Decisions:
+* Refund race (Case 4): pessimistic row locking rather than SERIALIZABLE (ADR-002); refunded total is derived from immutable
+  ledger entries, not a stored counter (`returned_principal`). We have **no** refunds table, unlike the PDF narrative.
+* Rounding (Case 2): `Decimal`/`NUMERIC` everywhere; no rounding-difference account exists (proposal only).
+* Reconciliation (Cases 1, 3): only ledger-vs-snapshots reconciliation is implemented; NPCI and third-party confirmation
+  interfaces are design proposals.
+* Anomaly detection (Case 3): 14 checks, one opt-in heuristic (large round amounts); no after-hours or unusual-account heuristics.
+* Liquidity (Case 5): measured throughput is about 23 postings/s on the developer machine, far below 10,000/minute; no queueing,
+  rate limiting or dashboard exists.
+* The narrative facts about Paytm, Revolut, Wirecard, Razorpay and SVB were taken from the PDF and **not independently verified**.
+  Case 4 is hypothetical per the PDF. No separate deliberate Part C errors were identified.
+
+## C. Deviations from the specification (consolidated, none hidden)
+| # | Specification | What we built | Reason / status |
+|---|---|---|---|
+| D1 | UUID v7 for all identifiers (p.44 #9; A2) | `entry_id` and journal ids are UUID **v4** (`gen_random_uuid()`); account ids are BIGINT | PostgreSQL 16 has no built-in v7; existing FKs use BIGINT. Predictability concern is addressed by authorization, not ID secrecy. **Not compliant.** Moving to v7 would need application-side generation and a migration plan. |
+| D2 | Entry-level `status` PENDING/POSTED/REVERSED on `ledger_entries` (A2.3) | No `status` on entries. `journal_transactions.status` is DRAFT/POSTED/REVERSED; entries are only written when a journal posts | Entries are immutable, so a mutable status column would conflict with the triggers; state is derived from the journal. **Deviation.** |
+| D2b | Transaction lifecycle INITIATED, PROCESSING, FAILED, REJECTED, REVERSAL_PENDING (A4.1) | Not implemented; requests succeed (POSTED) or fail with an error and no row | Open item. |
+| D3 | Native monthly range partitioning of `ledger_entries` by `effective_date`; `006_convert_to_partitioned_table.sql` (A7, Day 13) | **Live ledger is NOT partitioned.** Monthly-partitioned archive copy `ledger_entries_archive` (migrations 013-014) | ADR-003: partitioned tables require the partition key in every unique constraint, which would remove global uniqueness of `chain_position` and `idempotency_key`; the single chain lock gives no write benefit; conversion needs a rewrite or disabling triggers. **The PDF's "ledger table is partitioned" acceptance criterion is NOT met.** |
+| D4 | Cold storage as Parquet in object storage (A7) | Gzip CSV with SHA-256 manifest on local disk, verified and restorable | No Parquet library or object store was added. **Deviation.** |
+| D5 | Mandatory repository tree `src/{config,models,services,controllers,middleware,utils,validators,routes}`, `tests/{unit,integration,load}`, `docs/{architecture,api,schema,incident-responses}` (p.45) | `backend/app/{routes,services,models,utils,...}`, flat `backend/tests/`, `migrations/`, `seeds/`, `scripts/`, `docs/` | Layout kept from the foundation commit. Docs folders now exist. **Deviation**; repo name `BED-6C-[Name]-Ledger` not applied. |
+| D6 | Migration file names `006_convert_to_partitioned_table.sql`, `007_add_new_column_online.sql` | Different numbering (see `docs/migrations.md`) | Follows from D3. |
+| D7 | OpenAPI 3.0 | FastAPI emits 3.1; `openapi.yaml` is a mechanical 3.0.3 conversion; passes `openapi-spec-validator` 0.9.0 (Swagger UI rendering not checked) | `docs/api/openapi-notes.md`. |
+| D8 | Load tests with k6/Artillery/Locust in `tests/load/` | Thread-based pytest tests and stdlib scripts | Tool not used. |
+| D9 | Idempotency: stale-PROCESSING cleanup job every 5 min; partial unique index on `expires_at` (A9) | Generation rotation; no cleanup job | ADR-005 argues the job is unnecessary; not proven by a crash test. |
+| D10 | CI/CD pipeline, ESLint/Ruff + pre-commit, Conventional Commits (pp.32, 58-59) | None of these exist; commit messages are descriptive, not Conventional Commits | Open item. |
+| D11 | Hash column name | `ledger_entries.hash` / `previous_hash` | Cosmetic. |
+| D12 | `balance_snapshots` migration `004` | Migration `009` | Numbering differs. |
+
+## D. Not implemented (so no one assumes otherwise)
+Nightly FX revaluation scheduling and scheduled end-of-day trial balance (endpoints exist, no scheduler); rate limiting (HTTP 429);
+circuit breakers for a payment gateway or bank API (only the FX provider breaker exists); dead-letter queue, quarantine, read-only
+mode; Reversal Summary and external reconciliation reports; refund-ratio breaker; LRS/KYC/TCS/FEMA receipt scenario; end-of-day
+settlement report; hot-ledger UPDATE/DELETE trigger test; test for missing `created_by`.
+
+## E. AI-tool acknowledgement (required by PDF E5, p.62)
+* **Tool:** Claude Code (Anthropic's coding assistant, used as a CLI/VS Code extension) with Claude models.
+* **Areas where it assisted:** nearly all of the implementation and its documentation: database migrations, the posting engine,
+  transaction handlers, authorization and JWT mode, audit/anomaly/reporting/archival services, scripts, the pytest suite, stress
+  tests, performance measurements, the K1/K2 security remediation, the compliance audit, and the P0 documents (incident reports, ADRs,
+  reviews, case-study analyses, schema diagram, OpenAPI export).
+* **How it was controlled:** work was staged with explicit rules (no database resets, no weakening tests, no invented results, no
+  pushing), results were verified by running the test suite and checks, and defects found along the way are listed in
+  `docs/performance.md` and `docs/release/final-release-report.md`.
+* **Author's declaration (to be completed by the project author):** the PDF requires that the author understands every line and can
+  explain it at review. This file cannot make that declaration on the author's behalf. [ ] I have reviewed and can explain the code,
+  tests and documents in this repository. Name / date: ____________________

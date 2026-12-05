@@ -1,0 +1,1178 @@
+openapi: 3.0.3
+info:
+  title: NovaPay Ledger API
+  description: A double-entry financial ledger with an immutable audit trail.
+  version: 0.3.0
+paths:
+  /api/v1/health:
+    get:
+      tags:
+      - Health
+      summary: Health
+      description: 'Liveness + readiness detail: database connectivity and latency,
+        archive
+
+        partition status, last recorded trial-balance verification (spec A9).
+
+        200 when the database answers, 503 otherwise. Contains no secrets and no
+
+        financial data, so it is safe for load balancers.'
+      operationId: health_api_v1_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /api/v1/health/database:
+    get:
+      tags:
+      - Health
+      summary: Database Health
+      description: 'Internal monitoring probe: administrative/system actors only.
+        The public liveness probe is /health.'
+      operationId: database_health_api_v1_health_database_get
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/transactions:
+    post:
+      tags:
+      - Transactions
+      summary: Create Transaction
+      description: 'Post a transaction. Requires X-User-Id and X-Idempotency-Key headers.
+
+
+        Body: {"transaction_type": "...", "payload": {...}}. A retry with the same
+
+        key and body returns the original result (HTTP 200, header
+
+        `Idempotent-Replayed: true`); the same key with a different body is 409.'
+      operationId: create_transaction_api_v1_transactions_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      - name: x-idempotency-key
+        in: header
+        required: false
+        schema:
+          title: X-Idempotency-Key
+          type: string
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/transactions/{journal_id}/reversal:
+    post:
+      tags:
+      - Transactions
+      summary: Reverse Transaction Api
+      description: 'Reverse a POSTED transaction with an exact mirror journal.
+
+
+        Body: {"reason": "..."}. Administrative actors only. Same idempotency
+
+        semantics as POST /transactions.'
+      operationId: reverse_transaction_api_api_v1_transactions__journal_id__reversal_post
+      parameters:
+      - name: journal_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Journal Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      - name: x-idempotency-key
+        in: header
+        required: false
+        schema:
+          title: X-Idempotency-Key
+          type: string
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/transactions/{journal_id}:
+    get:
+      tags:
+      - Transactions
+      summary: Get Transaction
+      description: 'Participant (poster or owner of a customer account on the journal)
+        or administrative actor.
+
+        Everyone else gets the same 404 as for a journal that does not exist.'
+      operationId: get_transaction_api_v1_transactions__journal_id__get
+      parameters:
+      - name: journal_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Journal Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/transaction-types:
+    get:
+      tags:
+      - Transactions
+      summary: List Transaction Types
+      description: Registry + payload schemas. Not sensitive, but requires an authenticated
+        actor (no anonymous API mapping).
+      operationId: list_transaction_types_api_v1_transaction_types_get
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/accounts/{account_id}/balance:
+    get:
+      tags:
+      - Accounts
+      summary: Account Balance
+      description: 'Balance on the account''s normal side, from POSTED ledger entries.
+
+        Owner or administrative actor only.'
+      operationId: account_balance_api_v1_accounts__account_id__balance_get
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Account Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/accounts/{account_id}/statement:
+    get:
+      tags:
+      - Accounts
+      summary: Account Statement
+      description: 'Statement with opening/closing balance and a running balance that
+
+        continues across pages. Ordered by (effective_date, chain_position).'
+      operationId: account_statement_api_v1_accounts__account_id__statement_get
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Account Id
+      - name: start_date
+        in: query
+        required: false
+        schema:
+          description: ISO date/datetime (effective_date >=)
+          title: Start Date
+          type: string
+          nullable: true
+        description: ISO date/datetime (effective_date >=)
+      - name: end_date
+        in: query
+        required: false
+        schema:
+          description: ISO date (inclusive) or datetime
+          title: End Date
+          type: string
+          nullable: true
+        description: ISO date (inclusive) or datetime
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+          title: Page
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Page Size
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/accounts/{account_id}/statement.csv:
+    get:
+      tags:
+      - Accounts
+      summary: Account Statement Csv
+      description: The whole date range as CSV (amounts keep four decimals).
+      operationId: account_statement_csv_api_v1_accounts__account_id__statement_csv_get
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Account Id
+      - name: start_date
+        in: query
+        required: false
+        schema:
+          title: Start Date
+          type: string
+          nullable: true
+      - name: end_date
+        in: query
+        required: false
+        schema:
+          title: End Date
+          type: string
+          nullable: true
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/accounts/{account_id}/balance-history:
+    get:
+      tags:
+      - Accounts
+      summary: Balance History
+      description: Historical balance at a point in time, computed from the ledger.
+      operationId: balance_history_api_v1_accounts__account_id__balance_history_get
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Account Id
+      - name: as_of_date
+        in: query
+        required: true
+        schema:
+          type: string
+          description: ISO date (end of that UTC day) or datetime
+          title: As Of Date
+        description: ISO date (end of that UTC day) or datetime
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/trial-balance:
+    get:
+      tags:
+      - Reports
+      summary: Trial Balance
+      description: 'Trial balance by Chart-of-Accounts code and currency (institution-wide:
+        admin only).'
+      operationId: trial_balance_api_v1_trial_balance_get
+      parameters:
+      - name: as_of_date
+        in: query
+        required: false
+        schema:
+          description: ISO date (end of that UTC day) or datetime. Omit for the current
+            state (read from balance snapshots).
+          title: As Of Date
+          type: string
+          nullable: true
+        description: ISO date (end of that UTC day) or datetime. Omit for the current
+          state (read from balance snapshots).
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/trial-balance/reconciliation:
+    get:
+      tags:
+      - Reports
+      summary: Trial Balance Reconciliation
+      description: 'Verify the snapshot cache against the ledger and that debits =
+        credits.
+
+        READ-ONLY (admin only): nothing is written. To record the outcome use
+
+        POST /trial-balance/reconciliation/runs.'
+      operationId: trial_balance_reconciliation_api_v1_trial_balance_reconciliation_get
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/trial-balance/reconciliation/runs:
+    post:
+      tags:
+      - Reports
+      summary: Record Reconciliation Run
+      description: Run the reconciliation AND record the outcome in system_checks
+        (read by GET /health). Admin only.
+      operationId: record_reconciliation_run_api_v1_trial_balance_reconciliation_runs_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/income-statement:
+    get:
+      tags:
+      - Reports
+      summary: Income Statement
+      description: Profit and loss from REVENUE and EXPENSE accounts, per currency
+        (admin).
+      operationId: income_statement_api_v1_reports_income_statement_get
+      parameters:
+      - name: start_date
+        in: query
+        required: false
+        schema:
+          title: Start Date
+          type: string
+          nullable: true
+      - name: end_date
+        in: query
+        required: false
+        schema:
+          title: End Date
+          type: string
+          nullable: true
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/balance-sheet:
+    get:
+      tags:
+      - Reports
+      summary: Balance Sheet
+      description: Assets, liabilities and equity per currency (admin).
+      operationId: balance_sheet_api_v1_reports_balance_sheet_get
+      parameters:
+      - name: as_of_date
+        in: query
+        required: false
+        schema:
+          title: As Of Date
+          type: string
+          nullable: true
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/account-balances:
+    get:
+      tags:
+      - Reports
+      summary: Account Balances
+      description: Per-account balances from the ledger (admin, paginated).
+      operationId: account_balances_api_v1_reports_account_balances_get
+      parameters:
+      - name: as_of_date
+        in: query
+        required: false
+        schema:
+          title: As Of Date
+          type: string
+          nullable: true
+      - name: holder
+        in: query
+        required: false
+        schema:
+          title: Holder
+          type: string
+          pattern: ^(CUSTOMER|NOVAPAY)$
+          nullable: true
+      - name: currency
+        in: query
+        required: false
+        schema:
+          title: Currency
+          type: string
+          pattern: ^[A-Z]{3}$
+          nullable: true
+      - name: account_code
+        in: query
+        required: false
+        schema:
+          title: Account Code
+          type: string
+          pattern: ^[0-9]{4}$
+          nullable: true
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+          title: Page
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Page Size
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/snapshots:
+    post:
+      tags:
+      - Reports
+      summary: Create Snapshot
+      description: 'Create an immutable snapshot at the current chain head. 201 when
+
+        created; 200 with `created: false` when one already exists for that position.'
+      operationId: create_snapshot_api_v1_reports_snapshots_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - Reports
+      summary: List Snapshots
+      operationId: list_snapshots_api_v1_reports_snapshots_get
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+          title: Page
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Page Size
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/snapshots/{snapshot_id}:
+    get:
+      tags:
+      - Reports
+      summary: Get Snapshot
+      operationId: get_snapshot_api_v1_reports_snapshots__snapshot_id__get
+      parameters:
+      - name: snapshot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Snapshot Id
+      - name: account_id
+        in: query
+        required: false
+        schema:
+          title: Account Id
+          type: integer
+          nullable: true
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+          title: Page
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Page Size
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/snapshots/{snapshot_id}/verify:
+    get:
+      tags:
+      - Reports
+      summary: Verify Snapshot
+      description: Recompute from the ledger and compare; the ledger is authoritative.
+      operationId: verify_snapshot_api_v1_reports_snapshots__snapshot_id__verify_get
+      parameters:
+      - name: snapshot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Snapshot Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/fx/rates:
+    post:
+      tags:
+      - FX
+      summary: Ingest Rate
+      description: Store a new immutable rate snapshot (administrative actors only).
+      operationId: ingest_rate_api_v1_fx_rates_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RateIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/fx/rates/current:
+    get:
+      tags:
+      - FX
+      summary: Current Rate
+      description: 'Market rate data (no customer information): any authenticated
+        actor.'
+      operationId: current_rate_api_v1_fx_rates_current_get
+      parameters:
+      - name: base
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Z]{3}$
+          title: Base
+      - name: quote
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Z]{3}$
+          title: Quote
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/fx/rates/{snapshot_id}:
+    get:
+      tags:
+      - FX
+      summary: Get Rate
+      description: 'Market rate data (no customer information): any authenticated
+        actor.'
+      operationId: get_rate_api_v1_fx_rates__snapshot_id__get
+      parameters:
+      - name: snapshot_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Snapshot Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/fx/conversions/{journal_id}:
+    get:
+      tags:
+      - FX
+      summary: Get Conversion
+      description: 'FX audit record for a conversion journal: participant or administrative
+        actor
+
+        (same policy and the same 404 as GET /transactions/{id}).'
+      operationId: get_conversion_api_v1_fx_conversions__journal_id__get
+      parameters:
+      - name: journal_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Journal Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/currency-exposure:
+    get:
+      tags:
+      - FX
+      summary: Currency Exposure
+      description: 'Balances per currency with INR-equivalent at current valid rates
+        (institution-wide: admin only).'
+      operationId: currency_exposure_api_v1_reports_currency_exposure_get
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/audit/verify:
+    get:
+      tags:
+      - Audit
+      summary: Verify
+      description: 'Verify the hash chain (whole ledger, or a date-bounded slice anchored
+        to
+
+        the preceding entry''s hash).
+
+
+        200 = verified; 409 = integrity failure (body lists exact failed chain
+
+        positions); 401/403 = not an admin; 422 = bad date input.'
+      operationId: verify_api_v1_audit_verify_get
+      parameters:
+      - name: start_date
+        in: query
+        required: false
+        schema:
+          description: ISO date/datetime; only entries recorded (created_at) on/after
+            it define the verified chain span.
+          title: Start Date
+          type: string
+          nullable: true
+        description: ISO date/datetime; only entries recorded (created_at) on/after
+          it define the verified chain span.
+      - name: end_date
+        in: query
+        required: false
+        schema:
+          description: ISO date (inclusive, end of UTC day) or datetime.
+          title: End Date
+          type: string
+          nullable: true
+        description: ISO date (inclusive, end of UTC day) or datetime.
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/audit/anomalies:
+    get:
+      tags:
+      - Audit
+      summary: Anomalies
+      description: 'Deterministic anomaly report. 200 when clean; 200 with status
+
+        ANOMALIES_FOUND otherwise (the report itself is the payload).'
+      operationId: anomalies_api_v1_audit_anomalies_get
+      parameters:
+      - name: include_heuristics
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Also run review-prompt heuristics (large round amounts).
+          default: false
+          title: Include Heuristics
+        description: Also run review-prompt heuristics (large round amounts).
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          title: X-User-Id
+          type: string
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /:
+    get:
+      summary: Root
+      operationId: root__get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+components:
+  schemas:
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    RateIn:
+      properties:
+        base_currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          title: Base Currency
+        quote_currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          title: Quote Currency
+        rate:
+          anyOf:
+          - type: number
+            exclusiveMinimum: true
+            minimum: 0.0
+          - type: string
+          title: Rate
+        source:
+          type: string
+          maxLength: 50
+          minLength: 1
+          title: Source
+        valid_from:
+          title: Valid From
+          type: string
+          format: date-time
+          nullable: true
+        valid_until:
+          title: Valid Until
+          type: string
+          format: date-time
+          nullable: true
+        captured_at:
+          title: Captured At
+          type: string
+          format: date-time
+          nullable: true
+      additionalProperties: false
+      type: object
+      required:
+      - base_currency
+      - quote_currency
+      - rate
+      - source
+      title: RateIn
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
