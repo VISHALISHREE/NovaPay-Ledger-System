@@ -251,3 +251,28 @@ class AccountCatalog(Base):
     account_type: Mapped[str] = mapped_column(String(20), nullable=False)
     sub_type: Mapped[str | None] = mapped_column(String(50))
     currency: Mapped[str] = mapped_column(CHAR(3), nullable=False)
+
+
+
+class BalanceSnapshot(Base):
+    __tablename__ = "balance_snapshots"
+
+    account_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("financial_accounts.id"), primary_key=True
+    )
+    currency: Mapped[str] = mapped_column(CHAR(3), nullable=False)
+    total_debits: Mapped[Decimal] = mapped_column(
+        Numeric(19, 4), nullable=False, server_default=text("0")
+    )
+    total_credits: Mapped[Decimal] = mapped_column(
+        Numeric(19, 4), nullable=False, server_default=text("0")
+    )
+    entry_count: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("0")
+    )
+    last_chain_position: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("0")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )

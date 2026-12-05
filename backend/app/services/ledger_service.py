@@ -17,6 +17,7 @@ from app.services.account_service import (
 )
 
 from app.services.balance_service import (
+    apply_snapshot_deltas,
     get_account_balance,
     validate_sufficient_balance,
     InsufficientBalanceError,
@@ -424,6 +425,8 @@ def post_transaction(
         # 9. Insert immutable ledger entries
         # ----------------------------------------------------
 
+        snapshot_deltas = {}
+
         for index, entry in enumerate(entries, start=1):
 
             amount = Decimal(str(entry["amount"]))
@@ -482,6 +485,18 @@ def post_transaction(
 
             chain_state.last_hash = current_hash
             chain_state.last_position = ledger_entry.chain_position
+
+            delta = snapshot_deltas.setdefault(
+                int(entry["account_id"]),
+                {"currency": currency, "debit": Decimal("0.0000"),
+                 "credit": Decimal("0.0000"), "count": 0, "position": 0},
+            )
+            delta["debit" if entry["entry_type"] == "DEBIT" else "credit"] += amount
+            delta["count"] += 1
+            delta["position"] = ledger_entry.chain_position
+
+        # Keep the materialised balance cache in the same transaction.
+        apply_snapshot_deltas(db, snapshot_deltas)
 
         # ----------------------------------------------------
         # 10. Mark journal as POSTED

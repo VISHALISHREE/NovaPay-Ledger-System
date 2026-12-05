@@ -147,3 +147,44 @@ def get_normal_balance(db: Session, account_id: int) -> dict:
         "balance": (debits - credits) if debit_normal else (credits - debits),
         "normal_side": "DEBIT" if debit_normal else "CREDIT",
     }
+
+
+
+def apply_snapshot_deltas(db: Session, deltas: dict) -> None:
+    """Upsert balance_snapshots inside the caller's posting transaction.
+
+    deltas: {account_id: {"currency", "debit", "credit", "count", "position"}}
+    The caller already holds row locks on every account involved.
+    """
+
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from app.models.ledger import BalanceSnapshot
+
+    for account_id in sorted(deltas):
+        d = deltas[account_id]
+        stmt = pg_insert(BalanceSnapshot).values(
+            account_id=account_id,
+            currency=d["currency"],
+            total_debits=d["debit"],
+            total_credits=d["credit"],
+            entry_count=d["count"],
+            last_chain_position=d["position"],
+        )
+        db.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["account_id"],
+                set_={
+                    "total_debits": BalanceSnapshot.total_debits
+                    + stmt.excluded.total_debits,
+                    "total_credits": BalanceSnapshot.total_credits
+                    + stmt.excluded.total_credits,
+                    "entry_count": BalanceSnapshot.entry_count
+                    + stmt.excluded.entry_count,
+                    "last_chain_position": func.greatest(
+                        BalanceSnapshot.last_chain_position,
+                        stmt.excluded.last_chain_position,
+                    ),
+                    "updated_at": func.now(),
+                },
+            )
+        )

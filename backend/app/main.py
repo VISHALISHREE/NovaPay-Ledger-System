@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from app.errors import ApiError, error_body
 from app.routes.accounts import router as accounts_router
 from app.routes.health import router as health_router
+from app.routes.reports import router as reports_router
 from app.routes.transactions import router as transactions_router
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -62,6 +63,7 @@ async def unhandled_handler(request: Request, exc: Exception):
 app.include_router(health_router, prefix="/api/v1")
 app.include_router(transactions_router, prefix="/api/v1")
 app.include_router(accounts_router, prefix="/api/v1")
+app.include_router(reports_router, prefix="/api/v1")
 
 
 @app.get("/")
