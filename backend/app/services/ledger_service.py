@@ -1,19 +1,78 @@
 from decimal import Decimal, InvalidOperation
 from collections import defaultdict
+from datetime import datetime, timezone
+import json
 
+from sqlalchemy import select
+
+from app.models.ledger import (
+    JournalTransaction,
+    LedgerEntry,
+    LedgerChainState,
+)
+
+from app.services.account_service import (
+    lock_accounts,
+    AccountValidationError,
+)
+
+from app.services.balance_service import (
+    get_account_balance,
+    validate_sufficient_balance,
+    InsufficientBalanceError,
+)
+
+from app.utils.hash_chain import calculate_hash
+
+
+# ============================================================
+# CUSTOM EXCEPTIONS
+# ============================================================
 
 class LedgerValidationError(Exception):
     """Raised when a ledger transaction is invalid."""
     pass
 
 
+class IdempotencyConflictError(Exception):
+    """Raised when an idempotency key is reused with different data."""
+    pass
+
+
+# ============================================================
+# JOURNAL VALIDATION
+# ============================================================
+
 def validate_entries(entries):
+        # Validate metadata before account checks or transaction processing.
+    # This prevents invalid metadata from reaching hash generation or JSONB.
+    for index, entry in enumerate(entries, start=1):
+        metadata = entry.get("metadata", {})
+
+        if not isinstance(metadata, dict):
+            raise LedgerValidationError(
+                f"Metadata for entry {index} must be a dictionary."
+            )
+
+        try:
+            json.dumps(
+                metadata,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        except (TypeError, ValueError) as exc:
+            raise TypeError(
+                f"Metadata for entry {index} is not JSON serializable."
+            ) from exc
     """
-    Validate that:
-    1. A journal contains at least two entries.
-    2. Every amount is positive.
-    3. Every entry has a valid DEBIT or CREDIT type.
-    4. Debits equal credits separately for each currency.
+    Validate journal entries.
+
+    1. At least two entries.
+    2. Positive finite amounts.
+    3. Maximum four decimal places.
+    4. Valid DEBIT/CREDIT types.
+    5. Valid three-character currency.
+    6. Debits equal credits per currency.
     """
 
     if len(entries) < 2:
@@ -24,13 +83,15 @@ def validate_entries(entries):
     totals = defaultdict(
         lambda: {
             "DEBIT": Decimal("0.0000"),
-            "CREDIT": Decimal("0.0000")
+            "CREDIT": Decimal("0.0000"),
         }
     )
 
     for entry in entries:
+
         try:
             amount = Decimal(str(entry["amount"]))
+
         except (InvalidOperation, KeyError, TypeError):
             raise LedgerValidationError(
                 "Every entry must contain a valid amount."
@@ -38,7 +99,12 @@ def validate_entries(entries):
 
         if not amount.is_finite() or amount <= 0:
             raise LedgerValidationError(
-                "Entry amount must be a positive finite number."
+                "Entry amount must be positive and finite."
+            )
+
+        if amount.as_tuple().exponent < -4:
+            raise LedgerValidationError(
+                "Amount cannot have more than four decimal places."
             )
 
         entry_type = entry.get("entry_type")
@@ -49,21 +115,393 @@ def validate_entries(entries):
                 "Entry type must be DEBIT or CREDIT."
             )
 
-        if not currency or len(currency) != 3:
+        if not isinstance(currency, str) or len(currency.strip()) != 3:
             raise LedgerValidationError(
-                "Every entry must have a valid three-character currency."
+                "Currency must contain exactly three characters."
             )
 
-        currency = currency.upper()
+        currency = currency.strip().upper()
 
         totals[currency][entry_type] += amount
 
     for currency, amounts in totals.items():
+
         if amounts["DEBIT"] != amounts["CREDIT"]:
             raise LedgerValidationError(
-                f"Unbalanced {currency} journal: "
-                f"Debits={amounts['DEBIT']}, "
-                f"Credits={amounts['CREDIT']}"
+                f"Unbalanced {currency} journal."
             )
 
     return True
+
+
+# ============================================================
+# IDEMPOTENCY VALIDATION
+# ============================================================
+
+def verify_existing_transaction(
+    db,
+    existing,
+    transaction_type,
+    entries,
+    created_by,
+    description,
+    reference_id=None,
+):
+    """3
+    Verify that a repeated idempotency key represents
+    exactly the same transaction.
+    """
+
+    if (
+        existing.transaction_type != transaction_type
+        or existing.created_by != created_by
+        or existing.description != description
+        or existing.reference_id != reference_id
+    ):
+        raise IdempotencyConflictError(
+            "Idempotency key was already used with different transaction data."
+        )
+
+    stored_entries = db.execute(
+        select(LedgerEntry)
+        .where(
+            LedgerEntry.journal_id == existing.journal_id
+        )
+        .order_by(LedgerEntry.chain_position)
+    ).scalars().all()
+
+    if len(stored_entries) != len(entries):
+        raise IdempotencyConflictError(
+            "Idempotency key was already used with a different number of entries."
+        )
+
+    for stored, requested in zip(stored_entries, entries):
+
+        same_entry = (
+            stored.account_id == int(requested["account_id"])
+            and stored.entry_type == requested["entry_type"]
+            and stored.amount == Decimal(str(requested["amount"]))
+            and stored.currency.strip().upper()
+                == requested["currency"].strip().upper()
+            and stored.reference_type == requested.get("reference_type")
+            and stored.reference_id == requested.get("reference_id")
+            and stored.narrative == requested.get("narrative")
+            and stored.entry_metadata == requested.get("metadata", {})
+        )
+
+        if not same_entry:
+            raise IdempotencyConflictError(
+                "Idempotency key was already used with different entry data."
+            )
+
+    return {
+        "journal_id": str(existing.journal_id),
+        "status": "ALREADY_PROCESSED",
+    }
+
+
+# ============================================================
+# TRANSACTION POSTING
+# ============================================================
+
+def post_transaction(
+    db,
+    transaction_type,
+    idempotency_key,
+    entries,
+    created_by,
+    description=None,
+    reference_id=None,
+):
+    """
+    Post a financial transaction atomically.
+
+    Features:
+    - Double-entry validation.
+    - Idempotency protection.
+    - Account-level row locking.
+    - Customer wallet balance validation.
+    - Insufficient balance prevention.
+    - Global SHA-256 hash chain.
+    - Atomic database commit.
+    - Automatic rollback on failure.
+    """
+
+    # --------------------------------------------------------
+    # 1. Validate transaction metadata
+    # --------------------------------------------------------
+
+    if not idempotency_key or len(idempotency_key) > 255:
+        raise LedgerValidationError(
+            "A valid idempotency key is required."
+        )
+
+    if not transaction_type or len(transaction_type) > 50:
+        raise LedgerValidationError(
+            "A valid transaction type is required."
+        )
+
+    if not created_by or len(created_by) > 100:
+        raise LedgerValidationError(
+            "A valid created_by value is required."
+        )
+
+    validate_entries(entries)
+
+    try:
+
+        # ----------------------------------------------------
+        # 2. Initial idempotency check
+        # ----------------------------------------------------
+
+        existing = db.execute(
+            select(JournalTransaction).where(
+                JournalTransaction.idempotency_key == idempotency_key
+            )
+        ).scalar_one_or_none()
+
+        if existing:
+
+            result = verify_existing_transaction(
+                db,
+                existing,
+                transaction_type,
+                entries,
+                created_by,
+                description,
+                reference_id=reference_id,
+            )
+
+            db.rollback()
+            return result
+
+        # ----------------------------------------------------
+        # 3. Lock all involved accounts
+        # ----------------------------------------------------
+
+        account_ids = [
+            int(entry["account_id"])
+            for entry in entries
+        ]
+
+        accounts = lock_accounts(
+            db,
+            account_ids,
+        )
+
+        # ----------------------------------------------------
+        # 4. Validate account status and currency
+        # ----------------------------------------------------
+
+        for entry in entries:
+
+            account_id = int(entry["account_id"])
+            currency = entry["currency"].strip().upper()
+
+            account = accounts[account_id]
+
+            if account.status != "ACTIVE":
+                raise AccountValidationError(
+                    f"Account {account_id} is not active."
+                )
+
+            if account.currency.strip().upper() != currency:
+                raise AccountValidationError(
+                    f"Currency mismatch for account {account_id}."
+                )
+
+        # ----------------------------------------------------
+        # 5. Validate customer wallet balances
+        # ----------------------------------------------------
+
+        # Aggregate all CREDIT entries per customer wallet.
+        # CREDIT decreases an asset wallet balance.
+
+        customer_credit_totals = {}
+
+        for entry in entries:
+
+            account_id = int(entry["account_id"])
+            account = accounts[account_id]
+
+            is_customer_account = (
+                account.owner_reference != "NOVAPAY_SYSTEM"
+            )
+
+            if (
+                is_customer_account
+                and entry["entry_type"] == "CREDIT"
+            ):
+
+                amount = Decimal(str(entry["amount"]))
+
+                customer_credit_totals[account_id] = (
+                    customer_credit_totals.get(
+                        account_id,
+                        Decimal("0.0000"),
+                    ) + amount
+                )
+
+        # Validate the total debit from each wallet.
+
+        for account_id, total_credit in customer_credit_totals.items():
+
+            current_balance = get_account_balance(
+                db,
+                account_id,
+            )
+
+            validate_sufficient_balance(
+                current_balance,
+                total_credit,
+            )
+
+        # ----------------------------------------------------
+        # 6. Lock global hash-chain state
+        # ----------------------------------------------------
+
+        chain_state = db.execute(
+            select(LedgerChainState)
+            .where(LedgerChainState.id == 1)
+            .with_for_update()
+        ).scalar_one_or_none()
+
+        if chain_state is None:
+            raise LedgerValidationError(
+                "Ledger chain state row with ID 1 is missing."
+            )
+
+        previous_hash = chain_state.last_hash
+
+        journal_time = datetime.now(timezone.utc)
+
+        # ----------------------------------------------------
+        # 7. Recheck idempotency after acquiring locks
+        # ----------------------------------------------------
+
+        existing = db.execute(
+            select(JournalTransaction).where(
+                JournalTransaction.idempotency_key == idempotency_key
+            )
+        ).scalar_one_or_none()
+
+        if existing:
+
+            result = verify_existing_transaction(
+                db,
+                existing,
+                transaction_type,
+                entries,
+                created_by,
+                description,
+                reference_id=reference_id,
+            )
+
+            db.rollback()
+            return result
+
+        # ----------------------------------------------------
+        # 8. Create journal transaction
+        # ----------------------------------------------------
+
+        journal = JournalTransaction(
+    transaction_type=transaction_type,
+    idempotency_key=idempotency_key,
+    reference_id=reference_id,
+    description=description,
+    created_by=created_by,
+    status="DRAFT",
+)
+
+        db.add(journal)
+        db.flush()
+
+        # ----------------------------------------------------
+        # 9. Insert immutable ledger entries
+        # ----------------------------------------------------
+
+        for index, entry in enumerate(entries, start=1):
+
+            amount = Decimal(str(entry["amount"]))
+            currency = entry["currency"].strip().upper()
+
+            entry_key = f"{idempotency_key}:{index}"
+
+            entry_data = {
+                "journal_id": str(journal.journal_id),
+                "account_id": int(entry["account_id"]),
+                "entry_type": entry["entry_type"],
+                "amount": amount,
+                "currency": currency,
+                "effective_date": journal_time,
+                "created_by": created_by,
+                "reference_type": entry.get("reference_type"),
+                "reference_id": entry.get("reference_id"),
+                "narrative": entry.get("narrative"),
+                "metadata": entry.get("metadata", {}),
+                "idempotency_key": entry_key,
+            }
+
+            # Generate SHA-256 hash.
+
+            current_hash = calculate_hash(
+                entry_data,
+                previous_hash,
+            )
+
+            ledger_entry = LedgerEntry(
+                journal_id=journal.journal_id,
+                account_id=int(entry["account_id"]),
+                entry_type=entry["entry_type"],
+                amount=amount,
+                currency=currency,
+                effective_date=journal_time,
+                created_by=created_by,
+                reference_type=entry.get("reference_type"),
+                reference_id=entry.get("reference_id"),
+                narrative=entry.get("narrative"),
+                entry_hash=current_hash,
+                previous_hash=previous_hash,
+                idempotency_key=entry_key,
+                entry_metadata=entry.get("metadata", {}),
+            )
+
+            db.add(ledger_entry)
+
+            # Flush obtains database-generated chain position.
+
+            db.flush()
+
+            # Advance global hash chain.
+
+            previous_hash = current_hash
+
+            chain_state.last_hash = current_hash
+            chain_state.last_position = ledger_entry.chain_position
+
+        # ----------------------------------------------------
+        # 10. Mark journal as POSTED
+        # ----------------------------------------------------
+
+        journal.status = "POSTED"
+        journal.posted_at = datetime.now(timezone.utc)
+
+        # ----------------------------------------------------
+        # 11. Commit entire transaction atomically
+        # ----------------------------------------------------
+
+        journal_id = str(journal.journal_id)
+
+        db.commit()
+
+        return {
+            "journal_id": journal_id,
+            "status": "POSTED",
+            "entries_count": len(entries),
+            "last_hash": previous_hash,
+        }
+
+    except Exception:
+
+        db.rollback()
+        raise

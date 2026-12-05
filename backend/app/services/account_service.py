@@ -41,3 +41,36 @@ def get_active_account(
         )
 
     return account
+
+def lock_accounts(
+    db: Session,
+    account_ids: list[int],
+) -> dict[int, FinancialAccount]:
+    """
+    Lock financial account rows in ascending ID order.
+
+    Consistent ordering reduces deadlock risk.
+    """
+
+    unique_ids = sorted(set(account_ids))
+
+    statement = (
+        select(FinancialAccount)
+        .where(FinancialAccount.id.in_(unique_ids))
+        .order_by(FinancialAccount.id)
+        .with_for_update()
+    )
+
+    accounts = db.execute(statement).scalars().all()
+
+    account_map = {
+        account.id: account
+        for account in accounts
+    }
+
+    if len(account_map) != len(unique_ids):
+        raise AccountValidationError(
+            "One or more financial accounts do not exist."
+        )
+
+    return account_map

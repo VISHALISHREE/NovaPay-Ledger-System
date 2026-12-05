@@ -39,3 +39,21 @@ def test_previous_hash_changes_result():
     hash2 = calculate_hash(entry, "previous_B")
 
     assert hash1 != hash2
+
+from decimal import Decimal
+
+from app.utils.hash_chain import calculate_hash
+
+
+def test_decimal_scale_does_not_change_hash():
+    entry_a = {
+        "amount": Decimal("50.00"),
+        "currency": "INR",
+    }
+
+    entry_b = {
+        "amount": Decimal("50.0000"),
+        "currency": "INR",
+    }
+
+    assert calculate_hash(entry_a) == calculate_hash(entry_b)

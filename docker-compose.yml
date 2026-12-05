@@ -1,26 +1,57 @@
+# Build context is the repository root so migrations/, seeds/ and scripts/
+# can be copied into the image. NEVER run `docker compose down -v`: it deletes
+# the ledger database volume.
+x-app: &app
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+
 services:
   db:
     image: postgres:16
     environment:
       POSTGRES_DB: novapay
       POSTGRES_USER: novapay
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-REDACTED_DEV_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
     ports:
       - "5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./scripts/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U novapay -d novapay"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  api:
-    build: ./backend
+  migrate:
+    <<: *app
     environment:
-      DATABASE_URL: postgresql+psycopg://novapay:${POSTGRES_PASSWORD:-REDACTED_DEV_PASSWORD}@db:5432/novapay
+      DATABASE_URL: postgresql+psycopg://novapay:${POSTGRES_PASSWORD:?}@db:5432/novapay
+    command: ["python", "scripts/migrate.py", "up", "--seed"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    environment:
+      DATABASE_URL: postgresql+psycopg://novapay:${POSTGRES_PASSWORD:?}@db:5432/novapay
     ports:
       - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Run with: docker compose --profile test run --rm tests
+  tests:
+    <<: *app
+    profiles: ["test"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://novapay:${POSTGRES_PASSWORD:?}@db:5432/novapay_test
+    command: >
+      sh -c "python scripts/migrate.py up --seed &&
+             python -m pytest tests -q --cov=app --cov-report=term-missing"
     depends_on:
       db:
         condition: service_healthy
