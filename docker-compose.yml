@@ -9,12 +9,17 @@ x-app: &app
 services:
   db:
     image: postgres:16
+    # Docker's default /dev/shm is 64MB; parallel query workers on large scans fail with
+    # "could not resize shared memory segment" (found by the Stage 8 benchmark).
+    shm_size: "256mb"
     environment:
       POSTGRES_DB: novapay
       POSTGRES_USER: novapay
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
+    # Loopback only: the database must never be reachable from other hosts.
+    # Change the host port with DB_HOST_PORT if 5434 is taken.
     ports:
-      - "5434:5432"
+      - "127.0.0.1:${DB_HOST_PORT:-5434}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./scripts/initdb:/docker-entrypoint-initdb.d:ro
@@ -37,8 +42,19 @@ services:
     <<: *app
     environment:
       DATABASE_URL: postgresql+psycopg://novapay:${POSTGRES_PASSWORD:?}@db:5432/novapay
+      # Identity / hardening (see docs/security.md). Defaults keep the dev
+      # behaviour; production values come from .env, never from this file.
+      NOVAPAY_ENV: ${NOVAPAY_ENV:-development}
+      NOVAPAY_AUTH_MODE: ${NOVAPAY_AUTH_MODE:-header}
+      NOVAPAY_TRUST_GATEWAY_HEADERS: ${NOVAPAY_TRUST_GATEWAY_HEADERS:-false}
+      NOVAPAY_JWT_SECRET: ${NOVAPAY_JWT_SECRET:-}
+      NOVAPAY_JWT_ISSUER: ${NOVAPAY_JWT_ISSUER:-}
+      NOVAPAY_JWT_AUDIENCE: ${NOVAPAY_JWT_AUDIENCE:-}
+      NOVAPAY_CORS_ORIGINS: ${NOVAPAY_CORS_ORIGINS:-}
+      NOVAPAY_ENABLE_DOCS: ${NOVAPAY_ENABLE_DOCS:-}
+    # Loopback by default; put a TLS-terminating gateway in front for real traffic.
     ports:
-      - "8000:8000"
+      - "${API_BIND:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully

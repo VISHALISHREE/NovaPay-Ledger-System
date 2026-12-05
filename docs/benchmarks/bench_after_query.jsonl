@@ -1,0 +1,8 @@
+{"label": "after_index_and_query", "query": "statement_hot_page1", "ledger_entries": 501174, "hot_account_entries": 250587, "median_ms": 140.8, "min_ms": 118.8, "max_ms": 179.5}
+{"label": "after_index_and_query", "query": "statement_hot_deep_page", "ledger_entries": 501174, "hot_account_entries": 250587, "median_ms": 324.1, "min_ms": 245.2, "max_ms": 427.5}
+{"label": "after_index_and_query", "query": "statement_wallet_page1", "ledger_entries": 501174, "hot_account_entries": 250587, "median_ms": 13.2, "min_ms": 9.1, "max_ms": 13.4}
+{"label": "after_index_and_query", "query": "balance_hot_account", "ledger_entries": 501174, "hot_account_entries": 250587, "median_ms": 91.1, "min_ms": 87.1, "max_ms": 105.9}
+{"label": "after_index_and_query", "query": "trial_balance", "ledger_entries": 501174, "hot_account_entries": 250587, "median_ms": 3.8, "min_ms": 3.6, "max_ms": 7.6}
+{"label": "after_index_and_query", "query": "balance_sheet", "ledger_entries": 501174, "hot_account_entries": 250587, "median_ms": 308.3, "min_ms": 291.8, "max_ms": 326.3}
+{"label": "after_index_and_query", "query": "income_statement", "ledger_entries": 501174, "hot_account_entries": 250587, "median_ms": 79.0, "min_ms": 78.2, "max_ms": 95.0}
+{"label": "after_index_and_query", "query": "snapshot_create", "ledger_entries": 501174, "hot_account_entries": 250587, "median_ms": 12.5, "min_ms": 9.6, "max_ms": 15.4}

@@ -1,0 +1,73 @@
+# Migration guide
+
+Runner: `scripts/migrate.py` (stdlib + psycopg). Files in `migrations/` run in filename order.
+Each applied file is recorded in `schema_migrations(filename, checksum)`; editing an applied
+file is refused (`CHECKSUM_MISMATCH`), so **history is never rewritten - fix forward with a new file**.
+
+```
+python scripts/migrate.py status              # APPLIED / PENDING per file
+python scripts/migrate.py up [--seed]         # apply pending files, in order
+python scripts/migrate.py baseline <prefix>   # record files as applied without running (adopting a legacy DB)
+python scripts/migrate.py rollback-info <prefix>   # print the documented rollback text of a file
+```
+
+`--seed` applies `seeds/*.sql` (system accounts first). Seeds are for new/dev databases.
+
+## File conventions
+
+* Transactional by default; a file carries its own `BEGIN/COMMIT`.
+* `-- migrate: no-transaction` on its own line: the runner executes statements one by one in
+  autocommit. Required for `CREATE INDEX CONCURRENTLY` and `VALIDATE CONSTRAINT` patterns.
+* The `no-transaction` marker must be within the first 10 lines (the runner rejects it elsewhere).
+* `SET LOCAL lock_timeout` in DDL on hot tables, so a migration fails fast instead of queueing behind
+  (and blocking) live traffic.
+* Rollback text lives in the file header. Where rollback would destroy financial data the header
+  says **forward-only**.
+
+## Inventory
+
+| # | File | Effect | Rollback |
+|---|---|---|---|
+| 001 | create_accounts | `account_catalog`, `financial_accounts`, chart of accounts | **forward-only** once accounts are referenced; empty DB only: drop `financial_accounts`, `account_catalog` |
+| 001a | create_journal_transactions | `journal_transactions` | empty DB only: `DROP TABLE journal_transactions` |
+| 002 | create_ledger_entries | `ledger_entries` + 4 indexes | **forward-only** (dropping destroys the ledger) |
+| 003 | immutability_triggers | `prevent_ledger_update/delete` | **never roll back** - removing them breaks the core invariant |
+| 004 | hash_chain_order | `chain_position`, `ledger_chain_state` | **forward-only** (positions are part of verification) |
+| 005 | ledger_idempotency_key | `ledger_entries.idempotency_key` + unique | header: empty/clean DBs only |
+| 006 | reversal_protection | unique index preventing double reversal | `DROP INDEX` (safe, but re-opens double-reversal risk) |
+| 007 | chart_of_accounts_gaps | extra catalog rows | header: only while unreferenced |
+| 008 | idempotency_keys | request idempotency table | header: bookkeeping only |
+| 009 | balance_snapshots | cache table | header: cache only |
+| 010 | reference_data_tables | reference data | header |
+| 011 | fx_tables | rates / FX | header: empty tables only |
+| 012 | balance_snapshot_history | `balance_snapshot_sets/lines` | header: derived data only |
+| 013 | ledger_archive | archive, manifest, cold-export tables + append-only triggers + `ensure_ledger_archive_partition()` | header: only if archive is empty (archived copies are re-creatable from hot) |
+| 014 | archive_partitions_2025_2027 | 36 monthly partitions | header |
+| 015 | journal_request_id | nullable `request_id` column (online `ADD COLUMN`) | `DROP COLUMN` (loses tracing only) |
+| 016 | system_checks | health/reconciliation status table | `DROP TABLE` |
+| 017 | drop_fk_locks_on_derived_tables | removes 3 FKs that deadlocked with posting | header (re-add as `NOT VALID`; note it re-introduces the lock hazard) |
+| 018 | gapless_chain_position | identity `ALWAYS`->`BY DEFAULT`; gap acknowledgement table | header (restart sequence first) |
+| 019 | journal_status_check_parity | `journal_transactions_status_check` (NOT VALID then VALIDATE, one transaction - a short lock, **not** online) | `DROP CONSTRAINT` |
+| 020 | index_account_statement_order | `CREATE INDEX CONCURRENTLY` covering index for statements (online; measured in `docs/performance.md`) | `DROP INDEX CONCURRENTLY idx_ledger_account_effective_chain` |
+
+001-004 and 006 have no rollback text in their headers and cannot be edited (checksums); this table
+is their rollback documentation. In practice rollback of 001-004 means restoring a backup
+(see `docs/backup-recovery.md`), never dropping tables.
+
+## Zero-downtime practice (and what is and is not claimed)
+
+Patterns used: additive nullable columns (015), a constraint added `NOT VALID` then validated (019; transactional, short lock),
+catalog-only identity change (018), FK removal (017, brief lock), `CREATE INDEX CONCURRENTLY`
+(see `docs/performance.md`), `lock_timeout` everywhere. A run under live load, with measured
+errors and latency, is recorded in `docs/performance.md`; **no zero-downtime claim is made beyond
+what that measurement shows.** Destructive or table-rewriting changes (type changes, partition
+conversion) are *not* online and must use expand/contract: add new -> dual write -> backfill -> switch -> drop later.
+
+## Testing migrations
+
+* Clean build: run `up` against an empty ephemeral container
+  (`docker run --rm -d -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=... postgres:16`), then compare
+  schemas (columns, indexes, triggers, constraints) with the long-lived database. Stage 8 result:
+  19 migrations applied in order; second `up` applies nothing; schema identical (1363 objects) after 019.
+* Existing databases: `status` then `up`; never `down -v`, never drop a database.
+* `backend/tests/test_migrations_stage8.py`: static checks (ordering, rollback notes, no destructive ledger DDL, checksums) always run; the clean-build test runs when the docker CLI is present.

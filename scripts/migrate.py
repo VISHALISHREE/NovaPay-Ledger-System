@@ -199,7 +199,8 @@ def main() -> int:
     if args.command == "rollback-info":
         return cmd_rollback_info(args.prefix)
 
-    with psycopg.connect(database_url(), autocommit=True) as conn:
+    with psycopg.connect(database_url(), autocommit=True,
+                        connect_timeout=int(os.environ.get("NOVAPAY_DB_CONNECT_TIMEOUT", "10"))) as conn:
         conn.execute(BOOKKEEPING_DDL)
         if args.command == "status":
             return cmd_status(conn)

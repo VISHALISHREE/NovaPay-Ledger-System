@@ -1,0 +1,3 @@
+# Migration checksums are computed over raw bytes: never convert line endings.
+migrations/*.sql text eol=lf
+seeds/*.sql text eol=lf

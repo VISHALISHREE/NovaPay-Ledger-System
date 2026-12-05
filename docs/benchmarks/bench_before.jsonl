@@ -1,0 +1,8 @@
+{"label": "before", "query": "statement_hot_page1", "ledger_entries": 500000, "hot_account_entries": 250000, "median_ms": 314.9, "min_ms": 265.8, "max_ms": 348.0}
+{"label": "before", "query": "statement_hot_deep_page", "ledger_entries": 500000, "hot_account_entries": 250000, "median_ms": 358.2, "min_ms": 311.6, "max_ms": 436.8}
+{"label": "before", "query": "statement_wallet_page1", "ledger_entries": 500000, "hot_account_entries": 250000, "median_ms": 11.9, "min_ms": 10.6, "max_ms": 12.3}
+{"label": "before", "query": "balance_hot_account", "ledger_entries": 500000, "hot_account_entries": 250000, "median_ms": 130.0, "min_ms": 120.6, "max_ms": 192.4}
+{"label": "before", "query": "trial_balance", "ledger_entries": 500000, "hot_account_entries": 250000, "median_ms": 9.9, "min_ms": 7.6, "max_ms": 16.6}
+{"label": "before", "query": "balance_sheet", "ledger_entries": 500000, "hot_account_entries": 250000, "median_ms": 361.6, "min_ms": 353.9, "max_ms": 509.1}
+{"label": "before", "query": "income_statement", "ledger_entries": 500000, "hot_account_entries": 250000, "median_ms": 94.5, "min_ms": 86.7, "max_ms": 97.4}
+{"label": "before", "query": "snapshot_create", "ledger_entries": 500000, "hot_account_entries": 250000, "median_ms": 739.1, "min_ms": 16.8, "max_ms": 1461.4}

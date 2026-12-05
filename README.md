@@ -1,40 +1,43 @@
 # NovaPay Ledger System
 
-A learning project implementing a double-entry ledger with an append-only audit trail.
+A double-entry accounting ledger: immutable, SHA-256 hash-chained entries, 20 transaction types, FX,
+refunds/reversals, audit verification, reporting, archival. **Educational project - not certified for
+real funds.** See `docs/security.md` ("Known limits") before any real deployment.
 
-## Initial stack
-- Python 3.11
-- FastAPI
-- PostgreSQL 16
-- SQLAlchemy
-- Alembic
-- Docker Compose
+Stack: Python 3.12, FastAPI, SQLAlchemy 2, PostgreSQL 16, Docker Compose, pytest.
 
-## Run locally
-1. Install Docker Desktop and start it.
-2. Open this folder in VS Code.
-3. Run:
+## Quick start (Docker)
+```bash
+cp .env.example .env            # set POSTGRES_PASSWORD to a long random value (never commit .env)
+docker compose up --build -d    # db -> migrations + seeds -> api
+curl http://127.0.0.1:8000/api/v1/health
+```
+API docs (development only): http://127.0.0.1:8000/docs . The database is published on 127.0.0.1:5434
+(`DB_HOST_PORT` to change). **Never run `docker compose down -v`** - it deletes the ledger volume.
 
-   ```bash
-   docker compose up --build
-   ```
+## Tests
+```bash
+docker compose --profile test run --rm --no-deps --build tests     # full suite with coverage
+```
+Host run (PowerShell): `$env:DATABASE_URL="postgresql+psycopg://novapay:<password>@127.0.0.1:5434/novapay_test"`
+then `cd backend; python -m pytest tests -q`. Tests use `novapay_test`; the main `novapay` database is separate.
+Stress tests (`tests/test_stress_stage8.py`) are part of the suite; set `NOVAPAY_STRESS_REPORT=<file>` to
+capture timings as JSON lines.
 
-4. Open `http://localhost:8000/docs`.
-5. Check API health at `http://localhost:8000/api/v1/health`.
-6. Check database connectivity at `http://localhost:8000/api/v1/health/database`.
+## Operations
+| Task | Command / doc |
+|---|---|
+| Migrate | `python scripts/migrate.py status \| up [--seed]` - `docs/migrations.md` |
+| Verify hash chain (read-only) | `python scripts/verify_hashes.py` (exit 0 ok, 1 failed, 2 error) |
+| Partitions / archive / cold export / restore | `docs/archival.md` |
+| Backup and recovery | `docs/backup-recovery.md` |
+| Deploy / upgrade / schedule jobs | `docs/deployment.md` |
+| Security model and limits | `docs/security.md` |
+| Incidents | `docs/incident-responses/` |
+| Performance evidence | `docs/performance.md` |
+| Architecture decisions | `docs/architecture/` (ADR-003 retention, 005 idempotency, 006 wallets, 007 FX) |
+| Reporting / audit APIs | `docs/reporting.md`, `docs/api/audit-api.md` |
 
-## Important
-This is only the project foundation. It is not a production banking system.
-Never use real customer funds or real personal/financial data.
-Do not commit `.env` or production credentials.
-
-## Planned modules
-1. Chart of Accounts and account model
-2. Journal and ledger entry model
-3. Balanced posting service
-4. Idempotency
-5. Immutability triggers and hash chain
-6. Reversals and refunds
-7. Concurrency controls
-8. Reporting and audit verification
-9. Customer and admin interfaces
+## Rules this codebase enforces
+Immutable ledger (DB triggers), no hash rewriting, Decimal for all money, forward-only migrations with
+checksums, idempotent requests, separate production and test databases, no credentials in committed files.

@@ -177,6 +177,40 @@ def _entry_json(r, opening):
         "running_balance": f4(opening + Decimal(r["cum"])),
     }
 
+# Page-local variant of _STATEMENT_SQL (Stage 8). The full-range window above costs O(entries in
+# range) for every page; here only the requested page is read (ordered index scan + LIMIT) and the
+# running total of the rows BEFORE the page is summed separately (O(offset), index-only). The result
+# must equal _STATEMENT_SQL row for row - tests/test_statement_paging_stage8.py proves that.
+_STATEMENT_FILTER = """
+    FROM ledger_entries l JOIN journal_transactions j USING (journal_id)
+    WHERE l.account_id = :a AND j.status = 'POSTED'
+      AND (CAST(:s AS timestamptz) IS NULL OR l.effective_date >= CAST(:s AS timestamptz))
+      AND (CAST(:e AS timestamptz) IS NULL OR l.effective_date <= CAST(:e AS timestamptz))
+"""
+
+_STATEMENT_PAGE_SQL = """
+WITH page AS (
+    SELECT l.chain_position, l.effective_date, l.journal_id, l.entry_type, l.amount,
+           COALESCE(l.narrative, j.description) AS description,
+           COALESCE(l.reference_id, j.reference_id) AS reference_id,
+           j.transaction_type""" + _STATEMENT_FILTER + """
+    ORDER BY l.effective_date, l.chain_position
+    LIMIT :lim OFFSET :off
+), run AS (
+    SELECT *, :skip + SUM(CASE WHEN entry_type = :n THEN amount ELSE -amount END)
+              OVER (ORDER BY effective_date, chain_position
+                    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cum
+    FROM page)
+SELECT * FROM run ORDER BY effective_date, chain_position
+"""
+
+_STATEMENT_SKIP_SQL = """
+SELECT COALESCE(SUM(CASE WHEN entry_type = :n THEN amount ELSE -amount END), 0) FROM (
+    SELECT l.entry_type, l.amount""" + _STATEMENT_FILTER + """
+    ORDER BY l.effective_date, l.chain_position
+    LIMIT :off) skipped
+"""
+
 
 def account_statement(db, account_id, start=None, end=None, page=1, page_size=50):
     """Paginated statement; each page's running balance continues from the
@@ -190,9 +224,13 @@ def account_statement(db, account_id, start=None, end=None, page=1, page_size=50
     net, count, deb, cred = _signed_sum(db, account_id, normal, start, end)
     closing = opening + net
 
-    rows = db.execute(text(_STATEMENT_SQL + " LIMIT :lim OFFSET :off"), {
+    offset = (page - 1) * page_size
+    skip = (Decimal(db.execute(text(_STATEMENT_SKIP_SQL), {
+        "a": account_id, "s": start, "e": end, "n": normal, "off": offset}).scalar_one())
+        if offset else ZERO)
+    rows = db.execute(text(_STATEMENT_PAGE_SQL), {
         "a": account_id, "s": start, "e": end, "n": normal,
-        "lim": page_size, "off": (page - 1) * page_size}).mappings().all()
+        "lim": page_size, "off": offset, "skip": skip}).mappings().all()
     entries = [_entry_json(r, opening) for r in rows]
 
     page_opening = (Decimal(entries[0]["running_balance"])

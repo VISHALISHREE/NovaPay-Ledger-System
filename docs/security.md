@@ -1,11 +1,29 @@
-# Security notes (Stage 6)
+# Security notes (Stage 6, extended in Stage 8)
 
 ## Authentication / authorisation
-The platform's existing actor model is used: every call carries `X-User-Id`;
-actors whose id starts with `ADMIN` or `SYSTEM` (`PRIVILEGED_ACTOR_PREFIXES`)
-are administrative. This is **not** a production identity system - the header
-is trusted. Deploy behind an API gateway that authenticates callers and sets
-`X-User-Id` itself; never expose the service directly.
+
+Two modes (`NOVAPAY_AUTH_MODE`), selected at start-up and validated by `validate_security_config`:
+
+| Mode | How identity arrives | When to use |
+|---|---|---|
+| `header` (default) | caller-supplied `X-User-Id` is trusted | local development and tests only, **or** behind a gateway that authenticates users and overwrites/strips the header |
+| `jwt` | `Authorization: Bearer <HS256 JWT>`; the service verifies it and *derives* `X-User-Id` from the `sub` claim; any client-supplied `X-User-Id` is discarded | direct exposure to an identity provider that issues HS256 tokens |
+
+JWT rules (`app/auth.py`): algorithm pinned to HS256 (`none`/RS256 rejected), constant-time signature
+compare, `exp`/`nbf` required and checked (leeway `NOVAPAY_JWT_LEEWAY_SECONDS`), `iss`/`aud` checked when
+configured. Admin or system privilege comes **only** from the `roles` claim (`NOVAPAY_JWT_ADMIN_ROLE`,
+`NOVAPAY_JWT_SYSTEM_ROLE`); a token whose `sub` merely starts with `ADMIN`/`SYSTEM` is rejected, so a user
+cannot self-assign privilege through their id. Failures return 401 with `WWW-Authenticate: Bearer`.
+`/` and `/api/v1/health` are public; everything else needs a token.
+
+Production start-up refuses (the process exits) when: header mode without `NOVAPAY_TRUST_GATEWAY_HEADERS=true`;
+a JWT secret shorter than 32 bytes; wildcard CORS. Interactive docs are off in production unless
+`NOVAPAY_ENABLE_DOCS=true`. CORS is an explicit allow-list, no credentials.
+
+**Required external dependency:** an identity provider / gateway that authenticates humans and services,
+issues the tokens, manages key rotation and revocation, and terminates TLS. This service does not do login,
+refresh, revocation or RS256/JWKS (stdlib-only decision; the dependency installs were unavailable on the build
+host). Treat RS256/JWKS support as the first follow-up if your IdP cannot issue HS256 tokens.
 
 | Endpoint | No header | Non-admin | Admin |
 |----------|-----------|-----------|-------|
@@ -33,8 +51,25 @@ appear in the log.
   never consumed.
 - Credentials live only in `.env` (git-ignored); `.env.example` has placeholders.
 
-## Known limits
-- `X-User-Id` is trusted (see above).
-- `created_at` (used by the date filter) is not hashed; full verification does
-  not depend on it.
-- Audit log lines are not themselves tamper-evident.
+## Deployment hardening (Stage 8)
+
+* Compose publishes the database on `127.0.0.1` only (`DB_HOST_PORT`), and the API on loopback by default
+  (`API_BIND`). Put a TLS-terminating gateway in front; do not publish the DB at all in production.
+* The image runs as an unprivileged user (uid 10001) and has a `HEALTHCHECK` on `/api/v1/health`.
+* `/api/v1/health` is public and exposes no secrets (DB latency, partition/migration summary, last
+  reconciliation status). Unhandled errors return a generic envelope with a request id, never a stack trace.
+* Secrets come from the environment / secret manager. `.env` is git-ignored; `.env.example` has placeholders.
+
+## Known limits (honest list)
+
+* Header mode trusts `X-User-Id`; production must use `jwt` mode or an authenticating gateway.
+* HS256 uses a shared secret: anyone holding it can mint tokens. Rotate it; prefer RS256/JWKS when available.
+* No rate limiting, account lockout, token revocation list, or WAF in this service - gateway responsibilities.
+* No row-level authorisation beyond "owner or admin" checks in handlers/routes; not formally pen-tested.
+* No TLS in the service; no encryption at rest configured by this repository (database/volume level).
+* `created_at` (used by the date filter) is not hashed; full verification does not depend on it.
+* Audit log lines are not themselves tamper-evident.
+* The hash chain proves tampering *after the fact*; it does not stop a database superuser from altering data
+  and re-computing hashes. Keep DB credentials narrow and store periodic chain-head checkpoints off-system.
+* This project has not been declared production-ready; see `docs/performance.md` and the final report for the
+  evidence collected and what remains open.

@@ -1,0 +1,38 @@
+{
+  "event": {
+    "cmd": "python scripts/migrate.py up",
+    "seconds": 2.94,
+    "exit": 0,
+    "stdout_tail": "APPLYING 020_index_account_statement_order.sql ... ok\n",
+    "stderr_tail": ""
+  },
+  "phases": {
+    "before": {
+      "requests": 496,
+      "errors": 0,
+      "error_statuses": {},
+      "p50_ms": 172.2,
+      "p95_ms": 738.3,
+      "p99_ms": 1022.0,
+      "max_ms": 1369.9
+    },
+    "during": {
+      "requests": 65,
+      "errors": 0,
+      "error_statuses": {},
+      "p50_ms": 98.7,
+      "p95_ms": 823.3,
+      "p99_ms": 911.5,
+      "max_ms": 911.5
+    },
+    "after": {
+      "requests": 955,
+      "errors": 0,
+      "error_statuses": {},
+      "p50_ms": 138.9,
+      "p95_ms": 668.8,
+      "p99_ms": 819.2,
+      "max_ms": 952.7
+    }
+  }
+}
