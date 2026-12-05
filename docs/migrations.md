@@ -54,6 +54,17 @@ python scripts/migrate.py rollback-info <prefix>   # print the documented rollba
 is their rollback documentation. In practice rollback of 001-004 means restoring a backup
 (see `docs/backup-recovery.md`), never dropping tables.
 
+## Checksum incident (Stage 8, disclosed)
+
+Migration 019 was corrected *after* being applied to `novapay_test` and to throwaway containers, but *before* it was
+ever committed or applied to `novapay`: its first draft claimed to be online (and carried a no-transaction marker that
+the runner ignored beyond line 10). Its stored checksum in `novapay_test.schema_migrations` was updated to the corrected
+file (one deliberate UPDATE of bookkeeping, not ledger data). Verified at release time: all 21 files are tracked in
+both `novapay` and `novapay_test` with checksums equal to the files on disk and to each other; git shows no migration
+file with more than one commit (019 and 020 were each first committed in their final form).
+Also: `006_reversal_protection` is recorded as *baselined* in `novapay_test` (recorded, not executed) but executed in
+`novapay`; the resulting index exists in both. Rule: never edit an applied or committed migration again - add a new one.
+
 ## Zero-downtime practice (and what is and is not claimed)
 
 Patterns used: additive nullable columns (015), a constraint added `NOT VALID` then validated (019; transactional, short lock),

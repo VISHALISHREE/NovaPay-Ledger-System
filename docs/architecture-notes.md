@@ -1,11 +1,5 @@
-# Architecture Notes — Initial Decisions
+# Architecture notes
 
-- PostgreSQL is the system of record.
-- FastAPI exposes versioned REST endpoints under `/api/v1`.
-- Financial amounts will use PostgreSQL `NUMERIC`, never floating-point types.
-- Posted ledger entries will be append-only; corrections use new reversal entries.
-- Every journal must balance: total debits equal total credits, per currency.
-- All journal lines for one transaction must commit or roll back atomically.
-- Idempotency and concurrency controls will be implemented before expanding transaction types.
-
-These are initial project decisions and will be refined as the requirements are implemented.
+Superseded by `docs/architecture/overview.md` and the ADRs in `docs/architecture/`. The original initial decisions
+(PostgreSQL as system of record, NUMERIC money, append-only ledger with reversals, balanced journals, atomic
+commit, idempotency before breadth) all still hold and are now enforced as described there.

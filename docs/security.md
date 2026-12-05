@@ -60,12 +60,30 @@ appear in the log.
   reconciliation status). Unhandled errors return a generic envelope with a request id, never a stack trace.
 * Secrets come from the environment / secret manager. `.env` is git-ignored; `.env.example` has placeholders.
 
+## Outstanding production requirements (none of these are implemented or verified by this repository)
+
+| Requirement | Status |
+|---|---|
+| External identity provider / gateway (login, token issuance, rotation, revocation) | NOT implemented - required |
+| TLS termination | NOT implemented - required (service speaks plain HTTP) |
+| Rate limiting / abuse protection | NOT implemented - gateway required |
+| WAL archiving / point-in-time recovery | NOT configured; only logical `pg_dump` was drilled |
+| Multi-instance API performance and pool tuning | NOT tested (single instance only) |
+| Authorisation on the open read endpoints below | NOT implemented |
+| Database password rotation (a dev default existed in early git history) | NOT done |
+
 ## Known limits (honest list)
 
 * Header mode trusts `X-User-Id`; production must use `jwt` mode or an authenticating gateway.
 * HS256 uses a shared secret: anyone holding it can mint tokens. Rotate it; prefer RS256/JWKS when available.
 * No rate limiting, account lockout, token revocation list, or WAF in this service - gateway responsibilities.
-* No row-level authorisation beyond "owner or admin" checks in handlers/routes; not formally pen-tested.
+* **Several read endpoints have no authorisation at all** (verified live, header mode, no header -> 200):
+  `GET /trial-balance`, `GET /trial-balance/reconciliation` (also writes a `system_checks` row), `GET /transactions/{id}`,
+  `GET /accounts/{id}/balance`, `GET /reports/currency-exposure`, `GET /fx/rates/*`, `GET /fx/conversions/*`,
+  `GET /transaction-types`, `GET /health/database`. Statements, balance history, reports, snapshots, audit and FX-rate
+  ingestion are protected (owner-or-admin / admin). In jwt mode these open reads still need a valid token but no role.
+  Restrict them at the gateway or add checks before exposing the service beyond a trusted network.
+* Not formally penetration-tested.
 * No TLS in the service; no encryption at rest configured by this repository (database/volume level).
 * `created_at` (used by the date filter) is not hashed; full verification does not depend on it.
 * Audit log lines are not themselves tamper-evident.
