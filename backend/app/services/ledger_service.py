@@ -213,9 +213,15 @@ def post_transaction(
     created_by,
     description=None,
     reference_id=None,
+    before_commit=None,
 ):
     """
     Post a financial transaction atomically.
+
+    before_commit(db, journal_id) runs inside the same database transaction,
+    after the entries are written and just before COMMIT, so handlers can make
+    related changes (points ledger, account status) that commit or roll back
+    together with the journal. It is NOT called for idempotent replays.
 
     Features:
     - Double-entry validation.
@@ -510,6 +516,9 @@ def post_transaction(
         # ----------------------------------------------------
 
         journal_id = str(journal.journal_id)
+
+        if before_commit is not None:
+            before_commit(db, journal.journal_id)
 
         db.commit()
 

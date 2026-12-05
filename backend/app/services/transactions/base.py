@@ -46,6 +46,9 @@ class BuiltTransaction:
     description: str
     reference_id: UUID | None = None
     context: dict = field(default_factory=dict)
+    # Accounts to lock (sorted, with the entry accounts) even if no entry
+    # touches them, e.g. a customer wallet whose derived state is read.
+    extra_lock_ids: list = field(default_factory=list)
 
 
 class TransactionHandler:
@@ -59,6 +62,10 @@ class TransactionHandler:
 
     def check_limits(self, db, payload, built) -> None:
         """Run after the involved accounts are locked (race-free)."""
+        return None
+
+    def finalize(self, db, payload, built, journal_id) -> None:
+        """Runs inside the posting transaction just before COMMIT."""
         return None
 
 

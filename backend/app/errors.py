@@ -1,5 +1,6 @@
 """Structured API errors (spec A10.1 / A10.2)."""
 
+import json
 from datetime import datetime, timezone
 
 
@@ -45,8 +46,13 @@ def insufficient_balance(message, details=None):
     return ApiError(422, "INSUFFICIENT_BALANCE", "TXN_4001", message, details)
 
 
+def _json_safe(value):
+    """Round-trip through JSON so Decimals/UUIDs/dates become strings."""
+    return json.loads(json.dumps(value, default=str))
+
+
 def error_body(err, request_id):
-    return {
+    return _json_safe({
         "error": {
             "type": err.error_type,
             "code": err.code,
@@ -55,4 +61,4 @@ def error_body(err, request_id):
             "request_id": request_id,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
-    }
+    })

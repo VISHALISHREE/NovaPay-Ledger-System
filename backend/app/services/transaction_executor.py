@@ -185,7 +185,10 @@ def _execute(work, handler, payload, user_id, ledger_key):
 
     # Lock every involved account in one sorted call (deadlock-free), then
     # run limit checks against the locked, current state.
-    lock_accounts(work, [e["account_id"] for e in built.entries])
+    lock_accounts(
+        work,
+        [e["account_id"] for e in built.entries] + list(built.extra_lock_ids),
+    )
     handler.check_limits(work, payload, built)
 
     posted = post_transaction(
@@ -196,6 +199,7 @@ def _execute(work, handler, payload, user_id, ledger_key):
         created_by=user_id,
         description=built.description,
         reference_id=built.reference_id,
+        before_commit=lambda db, jid: handler.finalize(db, payload, built, jid),
     )
     return posted["journal_id"]
 

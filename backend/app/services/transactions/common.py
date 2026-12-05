@@ -3,7 +3,7 @@
 from datetime import datetime, time, timezone
 from decimal import Decimal, ROUND_HALF_EVEN
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app import config
 from app.errors import business_rule, forbidden, not_found
@@ -164,24 +164,173 @@ def line(account_id, entry_type, amount, currency, narrative, tx_type, **meta):
     }
 
 
-def fee_recognition_lines(payer_wallet_id, fee, currency, tx_type, db, label):
-    """Four-line fee pattern for a fee charged to a customer wallet.
+# ----------------------------------------------------------------------
+# Reusable balanced journal patterns (see ADR-006).
+#
+# Invariant kept by every pattern:  sum(customer wallets) == balance(2001),
+# and assets = liabilities + equity for the journal itself.
+# ----------------------------------------------------------------------
 
-    The wallet is an ASSET that mirrors the customer's balance, so charging a
-    fee must (1) move the value out of the customer's wallet into NovaPay's own
-    wallet account (asset reallocation) and (2) shrink the deposit liability
-    while recognising revenue. Net effect: assets unchanged, liabilities -fee,
-    revenue +fee (A = L + E holds). See docs/architecture/ADR-006.
-    """
+def charge_lines(db, payer_wallet_id, amount, currency, tx_type, label,
+                 credit_code, component):
+    """Customer pays `amount` to NovaPay (fee/tax). 4 lines:
+    Cr wallet, Dr SYS-1001 (own cash), Dr 2001 (liability down), Cr <credit_code>
+    (4001 fee revenue, 2020 tax payable, 4002 interest income, ...)."""
 
+    m = {"component": component}
     return [
-        line(payer_wallet_id, "CREDIT", fee, currency,
-             f"{label}: fee charged", tx_type, fee_component="FEE"),
-        line(system_account_id(db, "1001", currency), "DEBIT", fee, currency,
-             f"{label}: fee received by NovaPay", tx_type, fee_component="FEE"),
-        line(system_account_id(db, "2001", currency), "DEBIT", fee, currency,
-             f"{label}: customer liability reduced by fee", tx_type,
-             fee_component="FEE"),
-        line(system_account_id(db, "4001", currency), "CREDIT", fee, currency,
-             f"{label}: transaction fee revenue", tx_type, fee_component="FEE"),
+        line(payer_wallet_id, "CREDIT", amount, currency,
+             f"{label}: {component.lower()} charged", tx_type, **m),
+        line(system_account_id(db, "1001", currency), "DEBIT", amount, currency,
+             f"{label}: {component.lower()} received by NovaPay", tx_type, **m),
+        line(system_account_id(db, "2001", currency), "DEBIT", amount, currency,
+             f"{label}: customer liability reduced", tx_type, **m),
+        line(system_account_id(db, credit_code, currency), "CREDIT", amount,
+             currency, f"{label}: {component.lower()}", tx_type, **m),
     ]
+
+
+def credit_to_wallet_lines(db, wallet_id, amount, currency, tx_type, label,
+                           debit_code, component, **meta):
+    """NovaPay gives the customer `amount` (cashback, promo, interest net,
+    points). 4 lines: Dr wallet, Cr SYS-1001, Dr <debit_code> (expense or
+    liability being settled), Cr 2001 (liability up)."""
+
+    m = {"component": component, **meta}
+    return [
+        line(wallet_id, "DEBIT", amount, currency,
+             f"{label}: credited to wallet", tx_type, **m),
+        line(system_account_id(db, "1001", currency), "CREDIT", amount, currency,
+             f"{label}: paid from NovaPay funds", tx_type, **m),
+        line(system_account_id(db, debit_code, currency), "DEBIT", amount,
+             currency, f"{label}: funding source", tx_type, **m),
+        line(system_account_id(db, "2001", currency), "CREDIT", amount, currency,
+             f"{label}: customer liability increased", tx_type, **m),
+    ]
+
+
+def third_party_payment_lines(db, wallet_id, amount, currency, tx_type, label,
+                              **meta):
+    """Customer pays a third party (merchant/biller). 4 lines:
+    Cr wallet, Dr 2001, Cr 2002 payable to third party, Dr 1010 settlement asset."""
+
+    m = {"component": "PRINCIPAL", **meta}
+    return [
+        line(wallet_id, "CREDIT", amount, currency, f"{label}: payment", tx_type, **m),
+        line(system_account_id(db, "2001", currency), "DEBIT", amount, currency,
+             f"{label}: customer liability reduced", tx_type, **m),
+        line(system_account_id(db, "2002", currency), "CREDIT", amount, currency,
+             f"{label}: payable to third party", tx_type, **m),
+        line(system_account_id(db, "1010", currency), "DEBIT", amount, currency,
+             f"{label}: settlement pending", tx_type, **m),
+    ]
+
+
+def fee_recognition_lines(payer_wallet_id, fee, currency, tx_type, db, label):
+    return charge_lines(db, payer_wallet_id, fee, currency, tx_type, label,
+                        "4001", "FEE")
+
+
+# ----------------------------------------------------------------------
+# Derived-state helpers (the immutable ledger is the source of truth)
+# ----------------------------------------------------------------------
+
+def require_privileged(actor: str, what: str) -> None:
+    if not is_privileged(actor):
+        raise forbidden(f"{what} requires an administrative actor.")
+
+
+def end_of_day(d) -> datetime:
+    return datetime.combine(d, time.max, tzinfo=timezone.utc)
+
+
+def today_utc():
+    return datetime.now(timezone.utc).date()
+
+
+def add_months(d, months: int):
+    import calendar
+    month_index = d.month - 1 + months
+    year = d.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(d.day, calendar.monthrange(year, month)[1])
+    return d.replace(year=year, month=month, day=day)
+
+
+def balance_as_of(db, account_id: int, as_of: datetime) -> Decimal:
+    """Wallet (asset) balance = debits - credits, POSTED, effective <= as_of."""
+
+    value = db.execute(text("""
+        SELECT COALESCE(SUM(CASE WHEN l.entry_type='DEBIT'
+                                 THEN l.amount ELSE -l.amount END), 0)
+        FROM ledger_entries l
+        JOIN journal_transactions j ON j.journal_id = l.journal_id
+        WHERE l.account_id = :a AND j.status = 'POSTED'
+          AND l.effective_date <= :t
+    """), {"a": account_id, "t": as_of}).scalar_one()
+    return Decimal(value)
+
+
+def advisory_lock(db, key: str) -> None:
+    """Transaction-scoped lock for rules that span accounts (campaign caps,
+    bill uniqueness). Always taken AFTER the account row locks."""
+
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+               {"k": key})
+
+
+def ledger_sum(db, *, account_id=None, entry_type=None, tx_types=None,
+               meta: dict | None = None, reference_id=None,
+               exclude_reversed=False) -> Decimal:
+    """SUM(amount) of POSTED entries filtered by account/type/metadata."""
+
+    clauses, params = ["j.status = 'POSTED'"], {}
+    if account_id is not None:
+        clauses.append("l.account_id = :acct"); params["acct"] = account_id
+    if entry_type:
+        clauses.append("l.entry_type = :et"); params["et"] = entry_type
+    if tx_types:
+        clauses.append("j.transaction_type = ANY(:tt)"); params["tt"] = list(tx_types)
+    if reference_id is not None:
+        clauses.append("l.reference_id = :ref"); params["ref"] = reference_id
+    for i, (k, v) in enumerate((meta or {}).items()):
+        clauses.append(f"l.metadata->>'{k}' = :m{i}"); params[f"m{i}"] = str(v)
+    if exclude_reversed:
+        clauses.append("NOT EXISTS (SELECT 1 FROM journal_transactions r "
+                       "WHERE r.transaction_type='REVERSAL' AND r.status='POSTED' "
+                       "AND r.reference_id = j.journal_id)")
+
+    value = db.execute(text(f"""
+        SELECT COALESCE(SUM(l.amount), 0)
+        FROM ledger_entries l
+        JOIN journal_transactions j ON j.journal_id = l.journal_id
+        WHERE {' AND '.join(clauses)}
+    """), params).scalar_one()
+    return Decimal(value)
+
+
+def ledger_count(db, **kw) -> int:
+    kw2 = dict(kw)
+    clauses, params = ["j.status = 'POSTED'"], {}
+    if kw2.get("account_id") is not None:
+        clauses.append("l.account_id = :acct"); params["acct"] = kw2["account_id"]
+    if kw2.get("tx_types"):
+        clauses.append("j.transaction_type = ANY(:tt)"); params["tt"] = list(kw2["tx_types"])
+    if kw2.get("entry_type"):
+        clauses.append("l.entry_type = :et"); params["et"] = kw2["entry_type"]
+    for i, (k, v) in enumerate((kw2.get("meta") or {}).items()):
+        clauses.append(f"l.metadata->>'{k}' = :m{i}"); params[f"m{i}"] = str(v)
+    if kw2.get("exclude_reversed"):
+        clauses.append("NOT EXISTS (SELECT 1 FROM journal_transactions r "
+                       "WHERE r.transaction_type='REVERSAL' AND r.status='POSTED' "
+                       "AND r.reference_id = j.journal_id)")
+    return db.execute(text(f"""
+        SELECT COUNT(DISTINCT j.journal_id)
+        FROM ledger_entries l JOIN journal_transactions j
+          ON j.journal_id = l.journal_id
+        WHERE {' AND '.join(clauses)}
+    """), params).scalar_one()
+
+
+def fetch_one(db, sql: str, **params):
+    return db.execute(text(sql), params).mappings().first()
