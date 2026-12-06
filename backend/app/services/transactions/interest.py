@@ -18,7 +18,7 @@ from decimal import Decimal
 from pydantic import Field
 
 from app import config
-from app.errors import ApiError, business_rule
+from app.errors import ApiError, business_rule, retryable_conflict
 from app.services.transactions.base import (
     BasePayload, BuiltTransaction, TransactionHandler, register,
 )
@@ -168,8 +168,7 @@ class InterestPayoutHandler(TransactionHandler):
         wallet = load_wallet(db, p.account_id)
         _, accrued, _, _ = self._compute(db, p, wallet)
         if str(accrued) != built.context["gross"]:
-            raise ApiError(409, "CONFLICT", "TXN_4091",
-                           "Accrued interest changed during processing; retry.")
+            raise retryable_conflict("Accrued interest changed during processing; retry.")
 
 
 register(InterestAccrualHandler())

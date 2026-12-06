@@ -151,6 +151,7 @@ erDiagram
         integer response_status
         jsonb response_body
         varchar_10_ failure_class
+        boolean failure_retryable
         boolean failure_class_backfilled "NOT NULL"
 
         uuid journal_id

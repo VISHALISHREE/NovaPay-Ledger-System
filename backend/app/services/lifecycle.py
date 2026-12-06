@@ -13,12 +13,14 @@ FAILED = "FAILED"
 FAILURE_CLASSES = (REJECTED, FAILED)
 
 
-def classify_failure(http_status: int) -> str:
-    """REJECTED = refused by rule (HTTP 4xx); FAILED = anything else (5xx or an unexpected status).
-
-    Deliberately conservative: only a genuine 4xx is REJECTED. Note that a transient 409 (for example
-    "positions changed, retry") is still a 4xx and therefore REJECTED; the class describes the HTTP outcome.
+def classify_failure(http_status: int, retryable: bool = False) -> str:
+    """REJECTED = the system refused a request by rule (HTTP 4xx, not retryable).
+    FAILED = it could not complete a valid request: 5xx, an unexpected status, or a TRANSIENT 4xx (a
+    retryable conflict such as "positions changed, retry"). Retryability is stored separately
+    (idempotency_keys.failure_retryable); it never changes the HTTP response.
     """
+    if retryable:
+        return FAILED
     return REJECTED if 400 <= int(http_status) <= 499 else FAILED
 
 

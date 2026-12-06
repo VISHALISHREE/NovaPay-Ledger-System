@@ -23,7 +23,7 @@ from uuid import UUID
 from pydantic import Field, field_validator
 
 from app import config
-from app.errors import ApiError, business_rule, not_found
+from app.errors import ApiError, business_rule, retryable_conflict, not_found
 from app.services.transactions.base import (
     Amount, BasePayload, BuiltTransaction, Currency, TransactionHandler,
     register, _reject_float,
@@ -285,8 +285,7 @@ class LoanEMIHandler(TransactionHandler):
         # Wallet is locked: recompute and make sure nobody paid in between.
         _, k, *_ = self._split(db, p)
         if k != built.context["installment"]:
-            raise ApiError(409, "CONFLICT", "TXN_4091",
-                           "Loan state changed during processing; retry.")
+            raise retryable_conflict("Loan state changed during processing; retry.")
 
 
 register(LoanDisbursementHandler())

@@ -22,7 +22,7 @@ from pydantic import Field
 from sqlalchemy import text
 
 from app import config
-from app.errors import ApiError, business_rule
+from app.errors import ApiError, business_rule, retryable_conflict
 from app.services import fx_service
 from app.services.transactions.base import (
     Amount, BasePayload, BuiltTransaction, TransactionHandler, register,
@@ -178,8 +178,7 @@ class FXRevaluationHandler(TransactionHandler):
                                 f"Revaluation for {p.as_of_date} already ran.")
         _, adj = self._plan(db, p)
         if str(adj) != built.context["adjustment"]:
-            raise ApiError(409, "CONFLICT", "TXN_4091",
-                           "FX positions changed during revaluation; retry.")
+            raise retryable_conflict("FX positions changed during revaluation; retry.")
 
 
 register(FXConversionHandler())

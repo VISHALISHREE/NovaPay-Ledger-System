@@ -54,15 +54,17 @@ Allowed transitions (anything else is forbidden and must be impossible through t
 Schema/payload validation errors raised before the key is acquired do not create a key row and so have no lifecycle state.
 
 ### Failure classification rules (defined first, implemented and tested in Stage 3)
-* **REJECTED**: the system understood the request and refused it by rule. Any `ApiError` with HTTP status 400–499
-  (validation, authorization, not found, insufficient balance, limit exceeded, already reversed, conflict).
-* **FAILED**: the system could not complete a valid request. Any `ApiError` with HTTP status 500–599, and any other
-  failure that the executor records on the key row.
+* **REJECTED**: the system understood the request and refused it by rule: an `ApiError` with HTTP status 400–499 that is **not retryable**
+  (validation, authorization, not found, insufficient balance, limit exceeded, already reversed, idempotency-key reuse with a different body).
+* **FAILED**: the system could not complete a valid request: HTTP 500–599, and any **retryable** `ApiError`, including a transient 4xx.
+* **Retryability is separate metadata** (Stage 4, migration 023): `ApiError.retryable` (default `False`, never serialised into the error body) is
+  set only by `retryable_conflict()` (409 `TXN_4091`, "state changed while processing; retry") and `service_unavailable()` (503). The executor stores it in
+  `idempotency_keys.failure_retryable` (`FALSE` for ordinary refusals, NULL when not failed or unknown). HTTP status codes and error bodies are unchanged.
 * Unexpected exceptions that roll back the bookkeeping session leave no key row, so they have no class.
 * `failure_class` is NULL unless `status = 'FAILED'`. Allowed values: `REJECTED`, `FAILED`. Check constraints enforce both (`idempotency_keys_failure_class_check`), and a retried or completed key has the class cleared by the application (a stale class would violate the constraint).
 * `failure_class_backfilled` (added by migration 022) is TRUE only for rows classified by the migration from `response_status`; rows with no stored status stay NULL. Rows written by the application are never marked backfilled.
 * Additive API field: every journal response (POST, replay and `GET /transactions/{id}`) carries `lifecycle_state` (`POSTED` or `REVERSED`). It is derived at read time with the same predicate as the Stage 2 view. `status` is unchanged (the original journal stays `POSTED`). A replayed idempotent response is the stored snapshot of the original reply, so it keeps the state it had then; use GET for the live state. There is no endpoint that exposes a failed key's class yet; it is persisted for operations and later reporting.
-* Known edge: a transient 409 such as `TXN_4091` ("positions changed, retry") is a 4xx and so is classed REJECTED; the class follows the HTTP outcome.
+* Superseded edge (Stage 3 note): the first version classed every 4xx REJECTED, including the transient 409 `TXN_4091`. Stage 4 corrects this; migration 023 re-labelled the 9 backfilled `TXN_4091` rows in `novapay_test` as FAILED + retryable from their stored error code (still evidence, still flagged `failure_class_backfilled`). A 409 `IDEMPOTENCY_CONFLICT` (key reused with a different body) stays REJECTED.
 * Rows that are already FAILED when the migration runs are classified from their stored response status code, not guessed:
   4xx→REJECTED, 5xx→FAILED, and rows with no stored status stay NULL. **Limitation:** a stored 4xx status is *evidence* that the request was refused, not proof of the original business outcome (the status mapping, error handling or retry behaviour may have differed when the row was written). The backfill is therefore a best-effort classification, should be labelled as such, and must not be presented as an audited historical fact. (Read-only check on `novapay_test` before Stage 3: 3,848 FAILED rows, `response_status` 403 x273, 404 x222, 409 x9, 422 x3,344, so every existing FAILED row would classify as REJECTED and none as FAILED. Stage 3 must re-check before applying.)
 

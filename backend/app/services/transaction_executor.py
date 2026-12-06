@@ -30,7 +30,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app import config
 from app.database import SessionLocal
 from app.errors import (
-    ApiError, bad_request, business_rule, idempotency_conflict,
+    ApiError, bad_request, business_rule, idempotency_conflict, retryable_conflict,
     insufficient_balance, validation_error,
 )
 from app.models.idempotency import IdempotencyKey
@@ -170,6 +170,7 @@ def _acquire(idem, user_id, key, request_hash):
             existing.response_status = None
             existing.response_body = None
             existing.failure_class = None
+            existing.failure_retryable = None
             existing.failure_class_backfilled = False
             existing.journal_id = None
             existing.expires_at = expires
@@ -186,12 +187,12 @@ def _acquire(idem, user_id, key, request_hash):
         # FAILED (retry allowed) or an abandoned PROCESSING row.
         existing.status = "PROCESSING"
         existing.failure_class = None            # a retried key is no longer failed (ADR-008)
+        existing.failure_retryable = None
         existing.failure_class_backfilled = False
         existing.updated_at = now
         return "OWN", existing.generation
 
-    raise ApiError(409, "CONFLICT", "TXN_4091",
-                   "Could not acquire idempotency key; retry.")
+    raise retryable_conflict("Could not acquire idempotency key; retry.")
 
 
 def _execute(work, handler, payload, user_id, ledger_key):
@@ -285,7 +286,8 @@ def _process_transaction(user_id, client_key, body) -> Result:
             row.status = "FAILED"
             row.response_status = api_error.status
             row.response_body = error_body(api_error, "stored")
-            row.failure_class = classify_failure(api_error.status)
+            row.failure_class = classify_failure(api_error.status, api_error.retryable)
+            row.failure_retryable = bool(api_error.retryable)
             row.failure_class_backfilled = False
             row.updated_at = datetime.now(timezone.utc)
             idem.commit()

@@ -21,6 +21,7 @@ class IdempotencyKey(Base):
     response_status: Mapped[int | None] = mapped_column(Integer)
     response_body: Mapped[dict | None] = mapped_column(JSONB)
     failure_class: Mapped[str | None] = mapped_column(String(10))
+    failure_retryable: Mapped[bool | None] = mapped_column(Boolean)
     failure_class_backfilled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false"), default=False)
     journal_id: Mapped[uuid.UUID | None] = mapped_column(

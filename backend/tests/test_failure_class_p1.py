@@ -43,6 +43,15 @@ def _row(user, key):
         db.close()
 
 
+def _retryable(user, key):
+    db = SessionLocal()
+    try:
+        return db.execute(text("SELECT failure_retryable FROM idempotency_keys "
+                               "WHERE user_id = :u AND idempotency_key = :k"), {"u": user, "k": key}).scalar_one()
+    finally:
+        db.close()
+
+
 # ------------------------------------------------------------------ classification rules (pure)
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 409, 422, 429, 499])
 def test_4xx_is_rejected(status):
@@ -57,6 +66,28 @@ def test_5xx_is_failed(status):
 @pytest.mark.parametrize("status", [0, 200, 201, 302, 399, 600])
 def test_anything_not_4xx_is_failed(status):
     assert classify_failure(status) == "FAILED"
+
+
+@pytest.mark.parametrize("status", [400, 404, 409, 422, 429])
+def test_retryable_4xx_is_failed_not_rejected(status):
+    assert classify_failure(status, retryable=True) == "FAILED"
+    assert classify_failure(status, retryable=False) == "REJECTED"
+
+
+@pytest.mark.parametrize("status", [500, 503])
+def test_retryability_does_not_change_5xx(status):
+    assert classify_failure(status, retryable=True) == classify_failure(status) == "FAILED"
+
+
+def test_error_metadata_is_internal_and_defaults_to_not_retryable():
+    from app.errors import ApiError as E, business_rule, error_body, retryable_conflict, service_unavailable
+    assert E(409, "CONFLICT", "TXN_4091", "m").retryable is False          # default preserves old behaviour
+    assert business_rule("X", "TXN_4002", "m").retryable is False
+    c = retryable_conflict("Loan state changed during processing; retry.")
+    assert (c.status, c.error_type, c.code, c.retryable) == (409, "CONFLICT", "TXN_4091", True)
+    assert service_unavailable("down", 5).retryable is True
+    body = error_body(c, "rid")["error"]
+    assert "retryable" not in body and "retryable" not in body["details"]  # API body unchanged
 
 
 def test_lifecycle_state_rules():
@@ -80,6 +111,7 @@ def test_business_rule_failure_is_recorded_as_rejected(client, wallet_factory):
     assert r.status_code == 422
     status, cls, backfilled, resp, _ = _row(u, key)
     assert (status, cls, backfilled, resp) == ("FAILED", "REJECTED", False, 422)
+    assert _retryable(u, key) is False
 
 
 def test_not_found_failure_is_rejected(client, wallet_factory):
@@ -104,6 +136,37 @@ def test_5xx_api_error_is_recorded_as_failed(client, wallet_factory, monkeypatch
     assert exc.value.status == 503
     status, cls, backfilled, resp = _row(u, key)[:4]
     assert (status, cls, backfilled, resp) == ("FAILED", "FAILED", False, 503)
+    assert _retryable(u, key) is False           # this ApiError was not marked retryable
+
+
+def test_transient_conflict_is_failed_and_retryable_but_http_response_is_unchanged(client, wallet_factory,
+                                                                                     monkeypatch):
+    from app.errors import retryable_conflict
+    w, w2, u, body = _failing_transfer(client, wallet_factory)
+
+    def boom(*a, **k):
+        raise retryable_conflict("Balance changed during processing; retry.")
+    monkeypatch.setattr(executor, "_execute", boom)
+    key = new_key()
+    r = post(client, u, body, key)
+    assert r.status_code == 409
+    err = r.json()["error"]
+    assert (err["type"], err["code"]) == ("CONFLICT", "TXN_4091") and "retryable" not in err
+    status, cls, backfilled, resp = _row(u, key)[:4]
+    assert (status, cls, backfilled, resp) == ("FAILED", "FAILED", False, 409)
+    assert _retryable(u, key) is True
+
+
+def test_business_rule_conflict_is_rejected_and_not_retryable(client, wallet_factory):
+    """ALREADY_REVERSED-style refusals are 422 business rules; a 409 IDEMPOTENCY_CONFLICT is also a refusal."""
+    w, w2, u, body = _failing_transfer(client, wallet_factory)
+    key = new_key()
+    assert post(client, u, body, key).status_code == 422
+    assert _row(u, key)[1] == "REJECTED" and _retryable(u, key) is False
+    other = {**body, "payload": {**body["payload"], "amount": "5.00"}}
+    r = post(client, u, other, key)                      # same key, different body
+    assert r.status_code == 409 and r.json()["error"]["type"] == "IDEMPOTENCY_CONFLICT"
+    assert _row(u, key)[:2] == ("FAILED", "REJECTED")    # raised before the row is touched: unchanged
 
 
 def test_unexpected_exception_leaves_no_row_and_so_no_class(client, wallet_factory, monkeypatch):
@@ -130,6 +193,7 @@ def test_retry_after_rejection_clears_class_when_it_succeeds(client, wallet_fact
     assert r.status_code == 201
     status, cls, backfilled, resp, _ = _row(u, key)
     assert (status, cls, backfilled, resp) == ("COMPLETED", None, False, 201)
+    assert _retryable(u, key) is None
 
 
 def test_retry_after_rejection_that_fails_again_is_rejected_again(client, wallet_factory):
@@ -194,7 +258,8 @@ def test_every_failed_row_with_a_response_status_is_classified_consistently():
         wrong = db.execute(text("""
             SELECT count(*) FROM idempotency_keys
             WHERE failure_class IS NOT NULL
-              AND failure_class <> CASE WHEN response_status BETWEEN 400 AND 499 THEN 'REJECTED' ELSE 'FAILED' END
+              AND failure_class <> CASE WHEN failure_retryable IS TRUE THEN 'FAILED'
+                                        WHEN response_status BETWEEN 400 AND 499 THEN 'REJECTED' ELSE 'FAILED' END
         """)).scalar_one()
         assert wrong == 0
         stray = db.execute(text(
@@ -323,3 +388,56 @@ def test_get_reflects_reversal_but_original_status_and_replay_snapshot_do_not_ch
                               "payload": deposit_body(w, "10.00")["payload"]}, key)
     assert replay.status_code == 200 and replay.headers.get("Idempotent-Replayed") == "true"
     assert replay.json()["journal_id"] == jid
+
+
+# ------------------------------------------------------------------ migration 023 (retryable) on a scratch schema
+MIGRATION_023 = ROOT / "migrations" / "023_idempotency_failure_retryable.sql"
+
+
+def test_migration_023_backfill_idempotency_and_rollback_on_scratch_schema():
+    sql = MIGRATION_023.read_text(encoding="utf-8")
+    db = SessionLocal()
+    conn = db.connection()
+    try:
+        conn.exec_driver_sql("CREATE SCHEMA scratch_p1_s4")
+        conn.exec_driver_sql("SET LOCAL search_path TO scratch_p1_s4")
+        conn.exec_driver_sql("CREATE TABLE idempotency_keys "
+                             "(LIKE public.idempotency_keys INCLUDING DEFAULTS INCLUDING IDENTITY)")
+        conn.exec_driver_sql("ALTER TABLE idempotency_keys DROP COLUMN failure_retryable")   # 022-shaped
+        rows = [  # (status, code-in-body, class, backfilled)
+            ("FAILED", "TXN_4091", "REJECTED", True),     # 022 labelled the transient conflict REJECTED
+            ("FAILED", "TXN_5030", "FAILED", True),
+            ("FAILED", "TXN_4001", "REJECTED", True),     # business rule: must stay REJECTED
+            ("FAILED", "TXN_4091", "REJECTED", False),    # app-written row: never rewritten by the backfill
+            ("COMPLETED", None, None, False),
+        ]
+        for i, (st, code, cls, bf) in enumerate(rows):
+            body = None if code is None else '{"error": {"code": "%s"}}' % code
+            conn.exec_driver_sql(
+                "INSERT INTO idempotency_keys (user_id, idempotency_key, endpoint, request_hash, status, "
+                "response_status, response_body, failure_class, failure_class_backfilled, expires_at) "
+                "VALUES (%s, %s, 'e', %s, %s, 409, %s::jsonb, %s, %s, now() + interval '1 day')",
+                (f"u{i}", f"k{i}", "0" * 64, st, body, cls, bf))
+        conn.exec_driver_sql(sql)
+        conn.exec_driver_sql(sql)                          # idempotent
+        got = [tuple(r) for r in conn.exec_driver_sql(
+            "SELECT user_id, failure_class, failure_retryable FROM idempotency_keys ORDER BY user_id")]
+        assert got == [("u0", "FAILED", True), ("u1", "FAILED", True), ("u2", "REJECTED", None),
+                       ("u3", "REJECTED", None), ("u4", None, None)]
+        conn.exec_driver_sql("SAVEPOINT s")
+        with pytest.raises(Exception):                     # a retryable flag needs a class
+            conn.exec_driver_sql("UPDATE idempotency_keys SET failure_class = NULL, failure_retryable = TRUE "
+                                 "WHERE user_id = 'u0'")
+        conn.exec_driver_sql("ROLLBACK TO SAVEPOINT s")
+        rb = [l[2:].strip() for l in sql.splitlines() if l.startswith("--   ALTER")]
+        assert len(rb) == 2
+        for stmt in rb:
+            conn.exec_driver_sql(stmt)
+        cols = {r[0] for r in conn.exec_driver_sql(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema='scratch_p1_s4' AND table_name='idempotency_keys'")}
+        assert "failure_retryable" not in cols and "failure_class" in cols
+        conn.exec_driver_sql(sql)
+    finally:
+        db.rollback()
+        db.close()

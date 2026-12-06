@@ -16,7 +16,7 @@ from decimal import Decimal
 from pydantic import Field
 from sqlalchemy import text
 
-from app.errors import ApiError, business_rule
+from app.errors import ApiError, business_rule, retryable_conflict
 from app.services.transactions.base import (
     BasePayload, BuiltTransaction, Currency, TransactionHandler, register,
 )
@@ -115,8 +115,7 @@ class AccountClosureHandler(TransactionHandler):
         wallet = load_wallet(db, p.account_id)
         self._preconditions(db, wallet, p.currency)
         if self._balance(db, wallet) != Decimal(built.context["balance"]):
-            raise ApiError(409, "CONFLICT", "TXN_4091",
-                           "Balance changed during processing; retry.")
+            raise retryable_conflict("Balance changed during processing; retry.")
 
     def finalize(self, db, p, built, journal_id):
         db.execute(text("UPDATE financial_accounts SET status='CLOSED' "
