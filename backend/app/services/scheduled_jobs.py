@@ -17,15 +17,11 @@ from sqlalchemy import text
 
 from app.services import scheduler_service as svc
 from app.services.audit_service import verify_chain
-from app.services.scheduler_service import JobSpec, TerminalJobFailure
+from app.services.scheduler_service import JobBusy, JobSpec, TerminalJobFailure  # noqa: F401 (JobBusy re-exported)
 from app.services import trial_balance_service as tb
 
 EOD_JOB = "eod_trial_balance"
 HASH_JOB = "hash_chain_verification"
-
-
-class JobBusy(Exception):
-    """Another execution of this job holds the advisory lock; this attempt is retried later."""
 
 
 class TrialBalanceUnbalanced(TerminalJobFailure):

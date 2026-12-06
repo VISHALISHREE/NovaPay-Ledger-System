@@ -18,11 +18,13 @@ import os
 import re
 import socket
 import time
+import traceback
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 
 from sqlalchemy import text
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 from app import config
 from app.database import SessionLocal
@@ -146,9 +148,29 @@ class TerminalJobFailure(Exception):
     """A failure that retrying cannot fix (an integrity or validation finding, not an infrastructure problem).
 
     The run is marked FAILED with its full detail, NO automatic retry is scheduled, and the next attempt needs an
-    explicit operator action (`scripts/scheduler.py retry`). Subclass this for such findings; any other exception is
-    treated as transient and retried with exponential backoff.
+    explicit operator action (`scripts/scheduler.py retry`).
     """
+
+
+class JobBusy(Exception):
+    """Another execution of this job holds the advisory lock; this attempt is retried later (transient)."""
+
+
+# Explicit allow-list (ADR-008): ONLY these exceptions are retried automatically, with exponential backoff.
+# Everything else, including every unexpected exception (ValueError, TypeError, ...), is terminal.
+TRANSIENT_EXCEPTIONS: tuple[type[BaseException], ...] = (
+    OperationalError, InterfaceError, ConnectionError, TimeoutError, JobBusy)
+
+
+def is_terminal(exc: BaseException) -> bool:
+    """True when the run must NOT be retried automatically (operator action required).
+
+    A TerminalJobFailure is terminal unconditionally, even if it also derives from a transient type: the explicit
+    terminal check comes first, so widening TRANSIENT_EXCEPTIONS can never make an integrity finding retryable.
+    """
+    if isinstance(exc, TerminalJobFailure):
+        return True
+    return not isinstance(exc, TRANSIENT_EXCEPTIONS)
 
 
 REASON_MAX = 1000
@@ -245,13 +267,15 @@ def run_job(job_name: str, run_date: date, fn: Callable[[object, Claim], dict | 
         except Exception as exc:                # noqa: BLE001 - recorded, never swallowed silently
             work.rollback()
             msg = f"{type(exc).__name__}: {exc}"
-            terminal = isinstance(exc, TerminalJobFailure)
+            terminal = is_terminal(exc)
             try:
                 finish_failure(book, c, msg, now=now, max_attempts=max_attempts, terminal=terminal)
             except LostClaim:
                 _log("job_result_discarded", job=job_name, run_date=run_date, attempts=c.attempts)
                 return Outcome("SKIPPED", job_name, run_date, c.attempts, reason="lost_claim")
             _log("job_failed", job=job_name, run_date=run_date, attempts=c.attempts, error=msg,
+                 error_type=f"{type(exc).__module__}.{type(exc).__qualname__}",
+                 traceback="".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
                  terminal=terminal, duration_ms=round((time.perf_counter() - started) * 1000, 2))
             _record_check(job_name, "FAILED", msg)
             return Outcome("FAILED", job_name, run_date, c.attempts, error=msg,

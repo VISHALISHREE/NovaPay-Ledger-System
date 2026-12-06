@@ -64,7 +64,7 @@ class Counter:
             self.calls += 1
             n = self.calls
         if n <= self.fail_first:
-            raise RuntimeError(f"boom {n}")
+            raise ConnectionError(f"boom {n}")      # allow-listed transient type (ADR-008)
         return self.result
 
 
@@ -435,7 +435,7 @@ def test_operator_retry_ignores_exhausted_attempts_and_backoff():
     assert (ok.status, ok.attempts) == ("SUCCEEDED", 4)
 
 
-def test_infrastructure_style_failure_without_terminal_marker_still_backs_off():
+def test_transient_infrastructure_failure_backs_off():
     job = _job()
     run_job(job, D0, Counter(fail_first=1), now=T0)
     assert _row(job).next_retry_at == T0 + timedelta(seconds=svc.backoff_seconds(1))

@@ -183,7 +183,7 @@ def test_automatic_attempts_and_refused_operator_claims_write_no_events():
     def fn(db, c):
         flaky["n"] += 1
         if flaky["n"] == 1:
-            raise RuntimeError("transient")
+            raise ConnectionError("transient")
         return {"ok": 1}
     run_job(job, D0, fn, now=T0)                                                                  # automatic fail
     run_job(job, D0, fn, now=T0 + timedelta(seconds=svc.backoff_seconds(1) + 1))                  # automatic retry ok
