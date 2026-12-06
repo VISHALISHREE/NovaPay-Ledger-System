@@ -52,7 +52,7 @@ Full analysis with an implemented/partial/proposal tag for every answer: `docs/c
 | D12 | `balance_snapshots` migration `004` | Migration `009` | Numbering differs. |
 
 ## D. Not implemented (so no one assumes otherwise)
-Nightly FX revaluation scheduling and scheduled end-of-day trial balance (endpoints exist, no scheduler); rate limiting (HTTP 429);
+Nightly FX revaluation scheduling and scheduled end-of-day trial balance (endpoints exist; the scheduler framework and `job_runs` exist since Stage 4 but **no job is registered or enabled yet**); rate limiting (HTTP 429);
 circuit breakers for a payment gateway or bank API (only the FX provider breaker exists); dead-letter queue, quarantine, read-only
 mode; Reversal Summary and external reconciliation reports; refund-ratio breaker; LRS/KYC/TCS/FEMA receipt scenario; end-of-day
 settlement report; hot-ledger UPDATE/DELETE trigger test; test for missing `created_by`.
@@ -97,3 +97,4 @@ settlement report; hot-ledger UPDATE/DELETE trigger test; test for missing `crea
 * Stage 2: migration 021 adds the view `ledger_entries_with_status` (read-only by use; PostgreSQL reports it as auto-updatable and insertable, and UPDATE/DELETE through it are rejected solely by the immutability triggers on `ledger_entries`, see ADR-008) and **no index** (the existing `uq_one_posted_reversal_per_original` already serves the lookup). Historical 4xx `response_status` values will be used only as supporting evidence when Stage 3 backfills `failure_class`; they do not prove the original business outcome.
 * Stage 3: migration 022 adds `idempotency_keys.failure_class` and `failure_class_backfilled`. The migration classified the 4,679 existing FAILED rows in `novapay_test` (all REJECTED, because every stored status was 4xx) from `response_status`; this is evidence, not proof of the original outcome, and those rows are flagged `failure_class_backfilled = TRUE`. It has **not** been applied to the main `novapay` database (pending approval). `docs/api/openapi.yaml` declares no schema for the journal response body, so the new `lifecycle_state` field is documented in ADR-008 only.
 * Stage 4 (batch 1): transient conflicts (409 `TXN_4091`) and 503s are classed FAILED with `idempotency_keys.failure_retryable = TRUE` (migration 023); business-rule refusals stay REJECTED. HTTP responses and error bodies are unchanged. Migrations 021-023 are applied to `novapay_test` only, **not** to the main `novapay` database.
+* Stage 4 (batch 3): migration 024 `job_runs` and `scheduler_service.py` / `scripts/scheduler.py` (opt-in compose profile `scheduler`) provide duplicate-safe claims, retries with backoff and stale-run takeover. No job is registered and nothing posts. Migrations 021-024 are applied to `novapay_test` only.

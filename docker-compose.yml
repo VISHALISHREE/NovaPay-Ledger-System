@@ -59,6 +59,24 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Scheduled jobs (ADR-008). Opt-in: `docker compose --profile scheduler up -d scheduler`. Nothing is scheduled
+  # unless NOVAPAY_SCHEDULER_JOBS names a job; jobs are UTC and duplicate-guarded by job_runs. Posting jobs stay in
+  # REPORT_ONLY mode until the project owner approves otherwise.
+  scheduler:
+    <<: *app
+    profiles: ["scheduler"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://novapay:${POSTGRES_PASSWORD:?}@db:5432/novapay
+      NOVAPAY_SCHEDULER_JOBS: ${NOVAPAY_SCHEDULER_JOBS:-}
+      NOVAPAY_SCHEDULER_POLL_SECONDS: ${NOVAPAY_SCHEDULER_POLL_SECONDS:-30}
+    command: ["python", "scripts/scheduler.py", "run"]
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   # Run with: docker compose --profile test run --rm tests
   tests:
     <<: *app

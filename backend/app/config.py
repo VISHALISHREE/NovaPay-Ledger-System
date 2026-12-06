@@ -87,3 +87,14 @@ JWT_SYSTEM_ROLE = os.getenv("NOVAPAY_JWT_SYSTEM_ROLE", "ledger-system")
 JWT_LEEWAY_SECONDS = int(os.getenv("NOVAPAY_JWT_LEEWAY_SECONDS", "30"))
 CORS_ORIGINS = [o.strip() for o in os.getenv("NOVAPAY_CORS_ORIGINS", "").split(",") if o.strip()]
 ENABLE_DOCS = os.getenv("NOVAPAY_ENABLE_DOCS", "").lower()            # "", true, false
+
+# --- P1 Step 2 Stage 4: scheduler (ADR-008 Decision 3) -----------------------
+# Nothing is scheduled unless named here. Times are UTC "HH:MM", overridable per job with
+# NOVAPAY_SCHEDULE_<JOB_NAME>_AT. Retry/backoff apply to failed runs of the same (job, UTC date).
+SCHEDULER_ENABLED_JOBS = tuple(j.strip() for j in os.getenv("NOVAPAY_SCHEDULER_JOBS", "").split(",") if j.strip())
+SCHEDULER_POLL_SECONDS = int(os.getenv("NOVAPAY_SCHEDULER_POLL_SECONDS", "30"))
+SCHEDULER_MAX_ATTEMPTS = int(os.getenv("NOVAPAY_SCHEDULER_MAX_ATTEMPTS", "5"))
+SCHEDULER_BACKOFF_BASE_SECONDS = int(os.getenv("NOVAPAY_SCHEDULER_BACKOFF_BASE_SECONDS", "60"))
+SCHEDULER_BACKOFF_CAP_SECONDS = int(os.getenv("NOVAPAY_SCHEDULER_BACKOFF_CAP_SECONDS", "3600"))
+SCHEDULER_STALE_AFTER_SECONDS = int(os.getenv("NOVAPAY_SCHEDULER_STALE_AFTER_SECONDS", "900"))
+

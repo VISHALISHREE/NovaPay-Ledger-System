@@ -226,6 +226,21 @@ erDiagram
         text detail
         timestamptz checked_at "NOT NULL"
     }
+    job_runs {
+        bigint id "NOT NULL"
+        varchar_50_ job_name "NOT NULL"
+        date run_date "NOT NULL"
+        varchar_10_ status "NOT NULL"
+        varchar_12_ mode "NOT NULL"
+        integer attempts "NOT NULL"
+        varchar_100_ claimed_by
+        timestamptz started_at "NOT NULL"
+        timestamptz heartbeat_at "NOT NULL"
+        timestamptz finished_at
+        timestamptz next_retry_at
+        text error
+        jsonb result
+    }
     archive_manifests ||--o{ archive_cold_exports : "manifest_id"
     balance_snapshot_sets ||--o{ balance_snapshot_lines : "snapshot_id"
     financial_accounts ||--o{ balance_snapshots : "account_id"

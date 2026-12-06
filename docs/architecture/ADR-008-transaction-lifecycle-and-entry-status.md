@@ -106,9 +106,17 @@ it is left unedited because changing an applied migration changes its recorded c
 
 Remaining deviation: there is still no physical `status` column on `ledger_entries` (A2.3 says "column"). Status is available only through the view.
 
-## Decision 3: scheduling (planned, Stages 4 to 6)
-Docker Compose `scheduler` service, UTC, configurable times; duplicate protection through a `job_runs` table with
-`UNIQUE(job_name, run_date)` (migration 023). End-of-day trial balance first (Stage 5). Nightly FX revaluation runs
+## Decision 3: scheduling (foundation implemented in Stage 4; jobs in Stages 5 and 6)
+Docker Compose `scheduler` service (opt-in profile `scheduler`; nothing is enabled unless `NOVAPAY_SCHEDULER_JOBS` names a job), UTC, configurable times
+(`NOVAPAY_SCHEDULE_<JOB>_AT`); duplicate protection through a `job_runs` table with `UNIQUE(job_name, run_date)` (**migration 024**; the number moved
+from 023 because 023 became `failure_retryable`). End-of-day trial balance first (Stage 5).
+
+**Run protocol (`scheduler_service.py`):** a worker must *claim* `(job, UTC date)` by winning the insert, or by taking over under a row lock a FAILED run
+whose backoff elapsed and attempts < max, or a RUNNING run whose heartbeat is stale (default 15 min). SUCCEEDED runs are never repeated. Failure backoff is
+exponential (60 s, 120 s, ... capped at 1 h) up to 5 attempts, after which the row stays FAILED for operator attention. Completion, failure and heartbeat are
+guarded by the attempt number so a taken-over worker cannot overwrite its successor (`LostClaim`; reported as SKIPPED). Each job runs in its own session; every
+run logs structured `job_*` events and publishes `scheduler:<job>` on `system_checks` (read by /health). A missed slot is run on the next tick of the same UTC
+day; earlier days are not back-filled automatically (use `scripts/scheduler.py once JOB --date D`). **No job is registered yet** and the scheduler posts nothing. Nightly FX revaluation runs
 **report-only** (computes and records the proposed adjustment, posts nothing) until the project owner explicitly approves
 unattended posting. The handler's existing once-per-`as_of_date` guard (`ALREADY_REVALUED`) remains the ledger-level backstop.
 

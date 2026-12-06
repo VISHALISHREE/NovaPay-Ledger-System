@@ -1,0 +1,271 @@
+"""Duplicate-safe, retrying job runner (ADR-008 Decision 3).
+
+A job run is identified by (job_name, run_date) where run_date is the UTC date of the scheduled slot. A worker must
+CLAIM the run before executing it:
+
+  * it inserts the row (ON CONFLICT DO NOTHING) and wins, or
+  * it finds an existing row and, under a row lock, takes it over only if it is FAILED with retries left and its
+    backoff elapsed, or RUNNING with a stale heartbeat (presumed dead).
+
+SUCCEEDED rows are never re-run. Completion is guarded by the attempt number, so a worker that was taken over cannot
+overwrite its successor's result. The job itself runs in its OWN session; this module only writes job_runs and
+system_checks. Nothing here posts to the ledger; a job that posts must do so through the normal transaction path.
+"""
+
+import json
+import logging
+import os
+import re
+import socket
+import time
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Callable
+
+from sqlalchemy import text
+
+from app import config
+from app.database import SessionLocal
+
+logger = logging.getLogger("novapay.scheduler")
+
+REPORT_ONLY = "REPORT_ONLY"
+LIVE = "LIVE"
+_ERROR_MAX = 2000
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def worker_id() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}"[:100]
+
+
+def _log(event: str, **fields) -> None:
+    logger.info(json.dumps({"event": event, **fields}, default=str))
+
+
+@dataclass(frozen=True)
+class Claim:
+    id: int
+    job_name: str
+    run_date: date
+    attempts: int
+    mode: str
+
+
+@dataclass(frozen=True)
+class Outcome:
+    status: str                      # SUCCEEDED | FAILED | SKIPPED
+    job_name: str
+    run_date: date
+    attempts: int | None = None
+    result: dict | None = None
+    error: str | None = None
+    reason: str | None = None
+
+
+def backoff_seconds(attempts: int, base: int | None = None, cap: int | None = None) -> int:
+    base = config.SCHEDULER_BACKOFF_BASE_SECONDS if base is None else base
+    cap = config.SCHEDULER_BACKOFF_CAP_SECONDS if cap is None else cap
+    return min(base * (2 ** max(attempts - 1, 0)), cap)
+
+
+def claim(db, job_name: str, run_date: date, *, mode: str = REPORT_ONLY, worker: str | None = None,
+          max_attempts: int | None = None, stale_after: int | None = None,
+          now: datetime | None = None) -> Claim | None:
+    """Return a Claim if this worker may run the job now, else None. Commits its own bookkeeping."""
+    now = now or utcnow()
+    worker = worker or worker_id()
+    max_attempts = config.SCHEDULER_MAX_ATTEMPTS if max_attempts is None else max_attempts
+    stale_after = config.SCHEDULER_STALE_AFTER_SECONDS if stale_after is None else stale_after
+
+    won = db.execute(text("""
+        INSERT INTO job_runs (job_name, run_date, status, mode, attempts, claimed_by, started_at, heartbeat_at)
+        VALUES (:j, :d, 'RUNNING', :m, 1, :w, :now, :now)
+        ON CONFLICT (job_name, run_date) DO NOTHING
+        RETURNING id"""), {"j": job_name, "d": run_date, "m": mode, "w": worker, "now": now}).first()
+    if won:
+        db.commit()
+        _log("job_claimed", job=job_name, run_date=run_date, attempts=1, takeover=False)
+        return Claim(won[0], job_name, run_date, 1, mode)
+
+    row = db.execute(text("""
+        SELECT id, status, attempts, heartbeat_at, next_retry_at
+        FROM job_runs WHERE job_name = :j AND run_date = :d FOR UPDATE"""),
+        {"j": job_name, "d": run_date}).one()
+    rid, status, attempts, heartbeat, next_retry = row
+
+    reason = None
+    if status == "SUCCEEDED":
+        reason = "already_succeeded"
+    elif status == "RUNNING" and heartbeat > now - timedelta(seconds=stale_after):
+        reason = "running_elsewhere"
+    elif attempts >= max_attempts:
+        reason = "attempts_exhausted"
+    elif status == "FAILED" and next_retry is not None and next_retry > now:
+        reason = "backoff"
+    if reason:
+        db.rollback()
+        _log("job_skipped", job=job_name, run_date=run_date, reason=reason, attempts=attempts)
+        return None
+
+    takeover = status == "RUNNING"
+    db.execute(text("""
+        UPDATE job_runs SET status = 'RUNNING', attempts = attempts + 1, claimed_by = :w, mode = :m,
+               started_at = :now, heartbeat_at = :now, finished_at = NULL, next_retry_at = NULL
+        WHERE id = :id"""), {"w": worker, "m": mode, "now": now, "id": rid})
+    db.commit()
+    _log("job_claimed", job=job_name, run_date=run_date, attempts=attempts + 1, takeover=takeover)
+    return Claim(rid, job_name, run_date, attempts + 1, mode)
+
+
+class LostClaim(Exception):
+    """This worker no longer owns the run (it was taken over); its result was discarded."""
+
+
+def heartbeat(db, c: Claim, now: datetime | None = None) -> None:
+    n = db.execute(text("UPDATE job_runs SET heartbeat_at = :now WHERE id = :id AND status = 'RUNNING' "
+                        "AND attempts = :a"), {"now": now or utcnow(), "id": c.id, "a": c.attempts}).rowcount
+    db.commit()
+    if n != 1:
+        raise LostClaim(f"{c.job_name} {c.run_date}")
+
+
+def finish_success(db, c: Claim, result: dict | None, now: datetime | None = None) -> None:
+    n = db.execute(text("""
+        UPDATE job_runs SET status = 'SUCCEEDED', finished_at = :now, heartbeat_at = :now,
+               result = CAST(:r AS jsonb), error = NULL, next_retry_at = NULL
+        WHERE id = :id AND status = 'RUNNING' AND attempts = :a"""),
+        {"now": now or utcnow(), "r": json.dumps(result or {}, default=str), "id": c.id, "a": c.attempts}).rowcount
+    db.commit()
+    if n != 1:
+        raise LostClaim(f"{c.job_name} {c.run_date}")
+
+
+def finish_failure(db, c: Claim, error: str, now: datetime | None = None, *, max_attempts: int | None = None) -> None:
+    now = now or utcnow()
+    max_attempts = config.SCHEDULER_MAX_ATTEMPTS if max_attempts is None else max_attempts
+    retry_at = None if c.attempts >= max_attempts else now + timedelta(seconds=backoff_seconds(c.attempts))
+    n = db.execute(text("""
+        UPDATE job_runs SET status = 'FAILED', finished_at = :now, error = :e, next_retry_at = :r
+        WHERE id = :id AND status = 'RUNNING' AND attempts = :a"""),
+        {"now": now, "e": error[:_ERROR_MAX], "r": retry_at, "id": c.id, "a": c.attempts}).rowcount
+    db.commit()
+    if n != 1:
+        raise LostClaim(f"{c.job_name} {c.run_date}")
+
+
+def run_job(job_name: str, run_date: date, fn: Callable[[object, Claim], dict | None], *,
+            mode: str = REPORT_ONLY, now: datetime | None = None, worker: str | None = None,
+            max_attempts: int | None = None, stale_after: int | None = None,
+            session_factory=SessionLocal) -> Outcome:
+    """Claim, run `fn(session, claim)` in a fresh session, record the outcome. Never raises for a job error."""
+    book = session_factory()
+    try:
+        c = claim(book, job_name, run_date, mode=mode, worker=worker, max_attempts=max_attempts,
+                  stale_after=stale_after, now=now)
+        if c is None:
+            return Outcome("SKIPPED", job_name, run_date, reason="not_claimed")
+        started = time.perf_counter()
+        work = session_factory()
+        try:
+            result = fn(work, c) or {}
+            work.rollback()                     # jobs commit their own work; never leave a transaction open
+        except Exception as exc:                # noqa: BLE001 - recorded, never swallowed silently
+            work.rollback()
+            msg = f"{type(exc).__name__}: {exc}"
+            try:
+                finish_failure(book, c, msg, now=now, max_attempts=max_attempts)
+            except LostClaim:
+                _log("job_result_discarded", job=job_name, run_date=run_date, attempts=c.attempts)
+                return Outcome("SKIPPED", job_name, run_date, c.attempts, reason="lost_claim")
+            _log("job_failed", job=job_name, run_date=run_date, attempts=c.attempts, error=msg,
+                 duration_ms=round((time.perf_counter() - started) * 1000, 2))
+            _record_check(job_name, "FAILED", msg)
+            return Outcome("FAILED", job_name, run_date, c.attempts, error=msg)
+        finally:
+            work.close()
+        try:
+            finish_success(book, c, result, now=now)
+        except LostClaim:
+            _log("job_result_discarded", job=job_name, run_date=run_date, attempts=c.attempts)
+            return Outcome("SKIPPED", job_name, run_date, c.attempts, reason="lost_claim")
+        _log("job_succeeded", job=job_name, run_date=run_date, attempts=c.attempts, mode=c.mode,
+             duration_ms=round((time.perf_counter() - started) * 1000, 2))
+        _record_check(job_name, "OK", json.dumps(result, default=str)[:500])
+        return Outcome("SUCCEEDED", job_name, run_date, c.attempts, result=result)
+    finally:
+        book.close()
+
+
+def _record_check(job_name: str, status: str, detail: str) -> None:
+    """Surface the last result of each job on the existing system_checks register (read by /health)."""
+    from app.services.trial_balance_service import record_check
+    db = SessionLocal()
+    try:
+        record_check(db, f"scheduler:{job_name}", status, detail[:500])
+        db.commit()
+    except Exception:                           # noqa: BLE001 - a status write must never fail the job
+        db.rollback()
+        logger.exception("could not record system check for %s", job_name)
+    finally:
+        db.close()
+
+
+# ----------------------------------------------------------------------------- schedule + registry
+@dataclass(frozen=True)
+class JobSpec:
+    name: str
+    default_time: str                           # "HH:MM" UTC
+    fn: Callable[[object, Claim], dict | None]
+    mode: str = REPORT_ONLY
+
+
+REGISTRY: dict[str, JobSpec] = {}
+
+
+def register(spec: JobSpec) -> None:
+    # system_checks.check_name is VARCHAR(50) and is "scheduler:<name>", so a name is at most 40 characters.
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", spec.name):
+        raise ValueError(f"invalid job name {spec.name!r}: use lowercase letters, digits, underscore (max 40)")
+    REGISTRY[spec.name] = spec
+
+
+def parse_hhmm(value: str) -> tuple[int, int]:
+    try:
+        h, m = value.strip().split(":")
+        h, m = int(h), int(m)
+        assert 0 <= h <= 23 and 0 <= m <= 59
+        return h, m
+    except Exception as exc:
+        raise ValueError(f"invalid UTC time {value!r}; expected HH:MM") from exc
+
+
+def scheduled_time(spec: JobSpec) -> tuple[int, int]:
+    return parse_hhmm(os.getenv(f"NOVAPAY_SCHEDULE_{spec.name.upper()}_AT", spec.default_time))
+
+
+def due_run_date(spec: JobSpec, now: datetime) -> date | None:
+    """Today's UTC date once the slot time has passed (also covers a missed slot until midnight UTC)."""
+    now = now.astimezone(timezone.utc)
+    h, m = scheduled_time(spec)
+    return now.date() if (now.hour, now.minute) >= (h, m) else None
+
+
+def tick(now: datetime | None = None, enabled: tuple[str, ...] | None = None, **kw) -> list[Outcome]:
+    """One scheduling pass over the ENABLED jobs. Safe to call repeatedly and from several processes."""
+    now = now or utcnow()
+    enabled = config.SCHEDULER_ENABLED_JOBS if enabled is None else enabled
+    outcomes = []
+    for name in enabled:
+        spec = REGISTRY.get(name)
+        if spec is None:
+            _log("job_unknown", job=name)
+            continue
+        run_date = due_run_date(spec, now)
+        if run_date is None:
+            continue
+        outcomes.append(run_job(name, run_date, spec.fn, mode=spec.mode, now=now, **kw))
+    return outcomes

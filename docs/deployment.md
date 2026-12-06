@@ -38,6 +38,11 @@ gateway; keep the DB off public networks; keep `API_BIND` on loopback or a priva
 | Chain verification | `python scripts/verify_hashes.py` (exit 0/1/2) | daily |
 | Backup + restore drill | `docs/backup-recovery.md` | daily / weekly |
 
+### Built-in scheduler (opt-in, P1 Step 2 Stage 4)
+`docker compose --profile scheduler up -d scheduler` runs `scripts/scheduler.py run` (UTC). It does nothing unless `NOVAPAY_SCHEDULER_JOBS` names registered
+jobs, and no job is registered yet (end-of-day trial balance: Stage 5; FX revaluation in REPORT-ONLY mode: Stage 6). Inspect with `python scripts/scheduler.py jobs|status`.
+Migrations 021-024 must be applied to the target database first; they have **not** been applied to the main `novapay` database.
+
 ## Operations
 * Connection pooling is SQLAlchemy's (`app/database.py`); concurrent posting is bounded by
   `NOVAPAY_MAX_CONCURRENT_TRANSACTIONS`. Posting is serialised on one chain row by design (see
