@@ -5,7 +5,9 @@
     python scripts/scheduler.py tick [--now ISO]          # one pass over the enabled jobs, then exit
     python scripts/scheduler.py once JOB [--date YYYY-MM-DD]   # claim-and-run one job now (still duplicate-guarded)
     python scripts/scheduler.py retry JOB --date YYYY-MM-DD --operator NAME [--reason TEXT]
-                                                          # explicit retry of a FAILED run after investigation
+                                                          # explicit retry of a FAILED run after investigation;
+                                                          # audited in job_run_events (reason optional)
+    python scripts/scheduler.py history JOB [--date YYYY-MM-DD]   # the operator-retry audit trail
     python scripts/scheduler.py status [--days N]         # recent job_runs
     python scripts/scheduler.py jobs                      # registered jobs and their UTC times
 
@@ -31,7 +33,8 @@ def main(argv=None) -> int:
     t = sub.add_parser("tick"); t.add_argument("--now")
     o = sub.add_parser("once"); o.add_argument("job"); o.add_argument("--date")
     r = sub.add_parser("retry"); r.add_argument("job"); r.add_argument("--date", required=True)
-    r.add_argument("--operator", required=True); r.add_argument("--reason", default="")
+    r.add_argument("--operator", required=True); r.add_argument("--reason", default=None)
+    h = sub.add_parser("history"); h.add_argument("job"); h.add_argument("--date")
     s = sub.add_parser("status"); s.add_argument("--days", type=int, default=7)
     sub.add_parser("jobs")
     args = p.parse_args(argv)
@@ -75,19 +78,29 @@ def main(argv=None) -> int:
         print(json.dumps(out.__dict__, default=str))
         return 1 if out.status == "FAILED" else 0
 
+    if args.cmd == "history":
+        db = SessionLocal()
+        try:
+            for e in svc.operator_events(db, args.job, date.fromisoformat(args.date) if args.date else None):
+                print(f"{e['run_date']} attempt={e['attempt']} {e['event_type']} by={e['operator']} "
+                      f"at={e['created_at']} reason={e['reason']!r} replaced={e['previous_status']}"
+                      f"(attempt {e['previous_attempts']}): {(e['previous_error'] or '')[:120]}")
+            return 0
+        finally:
+            db.close()
+
     if args.cmd == "retry":
         spec = svc.REGISTRY.get(args.job)
         if spec is None:
             print(f"ERROR: unknown job {args.job!r}; see `jobs`.", file=sys.stderr)
             return 2
-        if not args.operator.strip():
-            print("ERROR: --operator must name the person taking responsibility.", file=sys.stderr)
+        try:
+            operator, reason = svc.clean_operator_input(args.operator, args.reason)
+        except ValueError as exc:
+            print(f"ERROR: {exc}.", file=sys.stderr)
             return 2
-        logging.getLogger("novapay.scheduler").info(json.dumps(
-            {"event": "operator_retry_requested", "job": args.job, "run_date": args.date,
-             "operator": args.operator, "reason": args.reason}))
         out = svc.run_job(spec.name, date.fromisoformat(args.date), spec.fn, mode=spec.mode,
-                          operator=args.operator.strip())
+                          operator=operator, reason_text=reason)
         print(json.dumps(out.__dict__, default=str))
         return 1 if out.status == "FAILED" else 0
 

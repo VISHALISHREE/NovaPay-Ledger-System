@@ -74,14 +74,17 @@ def backoff_seconds(attempts: int, base: int | None = None, cap: int | None = No
 
 def claim(db, job_name: str, run_date: date, *, mode: str = REPORT_ONLY, worker: str | None = None,
           max_attempts: int | None = None, stale_after: int | None = None,
-          now: datetime | None = None, operator: str | None = None) -> Claim | None:
+          now: datetime | None = None, operator: str | None = None,
+          reason_text: str | None = None) -> Claim | None:
     """Return a Claim if this worker may run the job now, else None. Commits its own bookkeeping.
 
     A FAILED run with no next_retry_at (a terminal failure, or retries exhausted) is never retried automatically;
     only an explicit `operator` claim may take it over. An operator can never override a SUCCEEDED run or a RUNNING run
-    with a fresh heartbeat.
+    with a fresh heartbeat. An operator claim writes its audit row (job_run_events) in the SAME transaction as the
+    takeover; `reason_text` is optional (blank = NULL).
     """
     now = now or utcnow()
+    operator, reason_text = clean_operator_input(operator, reason_text)
     worker = worker or worker_id()
     max_attempts = config.SCHEDULER_MAX_ATTEMPTS if max_attempts is None else max_attempts
     stale_after = config.SCHEDULER_STALE_AFTER_SECONDS if stale_after is None else stale_after
@@ -97,10 +100,10 @@ def claim(db, job_name: str, run_date: date, *, mode: str = REPORT_ONLY, worker:
         return Claim(won[0], job_name, run_date, 1, mode)
 
     row = db.execute(text("""
-        SELECT id, status, attempts, heartbeat_at, next_retry_at
+        SELECT id, status, attempts, heartbeat_at, next_retry_at, error
         FROM job_runs WHERE job_name = :j AND run_date = :d FOR UPDATE"""),
         {"j": job_name, "d": run_date}).one()
-    rid, status, attempts, heartbeat, next_retry = row
+    rid, status, attempts, heartbeat, next_retry, prev_error = row
 
     reason = None
     if status == "SUCCEEDED":
@@ -121,13 +124,19 @@ def claim(db, job_name: str, run_date: date, *, mode: str = REPORT_ONLY, worker:
         return None
 
     takeover = status == "RUNNING"
-    if operator:
-        _log("job_operator_retry", job=job_name, run_date=run_date, operator=operator, previous_status=status,
-             previous_attempts=attempts)
     db.execute(text("""
         UPDATE job_runs SET status = 'RUNNING', attempts = attempts + 1, claimed_by = :w, mode = :m,
                started_at = :now, heartbeat_at = :now, finished_at = NULL, next_retry_at = NULL
         WHERE id = :id"""), {"w": worker, "m": mode, "now": now, "id": rid})
+    if operator:                                        # audit row commits atomically with the takeover
+        db.execute(text("""
+            INSERT INTO job_run_events (job_name, run_date, attempt, event_type, operator, reason,
+                                        previous_status, previous_attempts, previous_error, created_at)
+            VALUES (:j, :d, :a, 'OPERATOR_RETRY', :o, :r, :ps, :pa, :pe, :now)"""),
+            {"j": job_name, "d": run_date, "a": attempts + 1, "o": operator, "r": reason_text, "ps": status,
+             "pa": attempts, "pe": prev_error, "now": now})
+        _log("job_operator_retry", job=job_name, run_date=run_date, attempt=attempts + 1, operator=operator,
+             reason=reason_text, previous_status=status, previous_attempts=attempts)
     db.commit()
     _log("job_claimed", job=job_name, run_date=run_date, attempts=attempts + 1, takeover=takeover)
     return Claim(rid, job_name, run_date, attempts + 1, mode)
@@ -140,6 +149,34 @@ class TerminalJobFailure(Exception):
     explicit operator action (`scripts/scheduler.py retry`). Subclass this for such findings; any other exception is
     treated as transient and retried with exponential backoff.
     """
+
+
+REASON_MAX = 1000
+
+
+def clean_operator_input(operator: str | None, reason: str | None) -> tuple[str | None, str | None]:
+    """Normalise operator/reason. A blank operator is an error when given; a blank reason becomes None."""
+    if operator is not None:
+        operator = operator.strip()
+        if not operator:
+            raise ValueError("operator must name the person taking responsibility")
+        if len(operator) > 100 - len("operator:"):
+            raise ValueError("operator name is too long (max 91 characters)")
+    if reason is not None:
+        reason = reason.strip() or None
+        if reason is not None and len(reason) > REASON_MAX:
+            raise ValueError(f"reason is too long ({len(reason)} > {REASON_MAX} characters)")
+    return operator, reason
+
+
+def operator_events(db, job_name: str, run_date: date | None = None) -> list[dict]:
+    """The audit trail of operator retries, oldest first."""
+    rows = db.execute(text("""
+        SELECT job_name, run_date, attempt, event_type, operator, reason, previous_status, previous_attempts,
+               previous_error, created_at
+        FROM job_run_events WHERE job_name = :j AND (CAST(:d AS date) IS NULL OR run_date = :d)
+        ORDER BY id"""), {"j": job_name, "d": run_date}).mappings().all()
+    return [dict(r) for r in rows]
 
 
 class LostClaim(Exception):
@@ -187,14 +224,15 @@ def finish_failure(db, c: Claim, error: str, now: datetime | None = None, *, max
 def run_job(job_name: str, run_date: date, fn: Callable[[object, Claim], dict | None], *,
             mode: str = REPORT_ONLY, now: datetime | None = None, worker: str | None = None,
             max_attempts: int | None = None, stale_after: int | None = None,
-            session_factory=SessionLocal, operator: str | None = None) -> Outcome:
+            session_factory=SessionLocal, operator: str | None = None, reason_text: str | None = None) -> Outcome:
     """Claim, run `fn(session, claim)` in a fresh session, record the outcome. Never raises for a job error."""
     book = session_factory()
     try:
+        operator, reason_text = clean_operator_input(operator, reason_text)
         if operator:
-            worker = f"operator:{operator}"[:100]
+            worker = f"operator:{operator}"
         c = claim(book, job_name, run_date, mode=mode, worker=worker, max_attempts=max_attempts,
-                  stale_after=stale_after, now=now, operator=operator)
+                  stale_after=stale_after, now=now, operator=operator, reason_text=reason_text)
         if c is None:
             return Outcome("SKIPPED", job_name, run_date, reason="not_claimed")
         started = time.perf_counter()

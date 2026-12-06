@@ -259,6 +259,20 @@ erDiagram
         text error
         jsonb result
     }
+    job_run_events {
+        bigint id "NOT NULL"
+        varchar_50_ job_name "NOT NULL"
+        date run_date "NOT NULL"
+        integer attempt "NOT NULL"
+        varchar_20_ event_type "NOT NULL"
+        varchar_100_ operator "NOT NULL"
+        text reason
+        varchar_10_ previous_status "NOT NULL"
+        integer previous_attempts "NOT NULL"
+        text previous_error
+        timestamptz created_at "NOT NULL"
+    }
+    job_runs ||--o{ job_run_events : "job_name, run_date"
     archive_manifests ||--o{ archive_cold_exports : "manifest_id"
     balance_snapshot_sets ||--o{ balance_snapshot_lines : "snapshot_id"
     financial_accounts ||--o{ balance_snapshots : "account_id"

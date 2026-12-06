@@ -122,6 +122,27 @@ day; earlier days are not back-filled automatically (use `scripts/scheduler.py o
 **report-only** (computes and records the proposed adjustment, posts nothing) until the project owner explicitly approves
 unattended posting. The handler's existing once-per-`as_of_date` guard (`ALREADY_REVALUED`) remains the ledger-level backstop.
 
+**Operator retry audit (migration 025, `job_run_events`).** `job_runs` keeps only the latest state of a run, so an operator retry would
+overwrite the evidence of who restarted it and why. Every operator retry therefore also inserts one row into the append-only table
+`job_run_events` **in the same transaction as the takeover** (so a refused claim leaves no event and an event cannot exist without the
+takeover): `job_name`, `run_date`, `attempt` (the attempt number the retry starts), `operator`, optional `reason`, the replaced run's
+`previous_status`, `previous_attempts` and `previous_error`, and `created_at`. Update and delete are rejected by trigger (same pattern as the
+ledger), `UNIQUE (job_name, run_date, attempt, event_type)` prevents duplicate records, and the FK to `job_runs` ties each event to its run.
+The record is written when the retry is claimed, so it persists whether the retried run then succeeds or fails again. Inspect with
+`python scripts/scheduler.py history JOB [--date D]`. **Reason policy:** `--reason` is optional; a missing or blank reason is stored as NULL and
+the retry is still audited (operator and previous failure are always recorded); a reason over 1000 characters (or a blank operator) is
+rejected before anything changes, never truncated. Automatic retries and refused claims write no event. The table never references the
+ledger, and no ledger row, hash or chain position is touched.
+
+**Retry classification policy (review, no behaviour change).** Currently only `TrialBalanceUnbalanced` and `ChainVerificationFailed` are
+terminal; **every other exception is treated as transient** and retried with bounded backoff (60 s doubling to 1 h, at most 5 attempts, then
+FAILED with no `next_retry_at`, which also requires an operator). This is a deny-list, so it errs towards retrying. Consequences: a deterministic
+bug (for example a `TypeError` in job code) is retried up to 5 times before surfacing as operator-required; for the two read-only jobs that is
+harmless (no writes, advisory lock, bounded attempts). It would matter for a future job that posts: such a job must not rely on this
+classification and is protected by its own ledger-level idempotency guard (for FX revaluation, `ALREADY_REVALUED`). **Proposal, not
+implemented and awaiting approval:** invert to an allow-list of transient types (`OperationalError`, `InterfaceError`, `ConnectionError`,
+`TimeoutError`, `JobBusy`) with unknown exceptions terminal, so that programming errors stop immediately and need an operator.
+
 ## Decision 4: stale PROCESSING cleanup is not added speculatively
 A9 asks for a job that marks PROCESSING keys older than 5 minutes as FAILED. ADR-005 argues the job has nothing to clean up
 because the PROCESSING row is held in an uncommitted transaction. Stage 7 will inspect the real transaction boundaries,
