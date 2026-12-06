@@ -13,7 +13,7 @@ missing from the database. Source of truth for DDL: `migrations/`.
 
 **Important differences from the PDF's reference schema** (see `docs/submission-notes.md`): the live
 `ledger_entries` table is a single ordinary table, **not** natively partitioned (ADR-003); `entry_id` is UUID v4;
-there is no entry-level `status` column (the status lives on `journal_transactions`; since migration 021 the read-only view `ledger_entries_with_status` derives PENDING/POSTED/REVERSED per entry and is not drawn in the diagram); `account_id` is BIGINT.
+there is no entry-level `status` column (the status lives on `journal_transactions`; since migration 021 the view `ledger_entries_with_status` derives POSTED/REVERSED per entry (PENDING is never produced) and is not drawn in the diagram; it is auto-updatable and insertable in PostgreSQL terms: UPDATE and DELETE through it are rejected only by the immutability triggers on `ledger_entries`, while INSERT is not blocked, exactly as for the table itself); `account_id` is BIGINT.
 
 ```mermaid
 erDiagram

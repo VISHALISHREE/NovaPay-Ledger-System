@@ -1,4 +1,4 @@
-"""P1 Step 2 Stage 2: migration 021, the read-only derived view ledger_entries_with_status.
+"""P1 Step 2 Stage 2: migration 021, the derived view ledger_entries_with_status (read-only by use, not by PostgreSQL: see ADR-008).
 
 Everything that touches data is read-only against the live tables. The migration/rollback tests run
 inside ONE transaction against a throwaway schema and always ROLLBACK, so nothing persists.
@@ -149,15 +149,45 @@ def test_reversed_status_matches_is_reversed_rule_for_every_journal():
         db.close()
 
 
-def test_view_is_read_only():
+def test_view_is_auto_updatable_so_immutability_comes_from_the_base_table_triggers():
+    """The view is NOT read-only to PostgreSQL: it is auto-updatable/insertable and writes are rewritten
+    onto ledger_entries. UPDATE/DELETE fail ONLY because ledger_entries' BEFORE row triggers fire.
+    (ADR-008, Stage 2 review.) Each attempt is rolled back."""
     db = SessionLocal()
     try:
-        for stmt in ("UPDATE ledger_entries_with_status SET narrative = 'x'",
-                     "DELETE FROM ledger_entries_with_status"):
-            with pytest.raises(Exception):
-                db.execute(text(stmt))
+        meta = db.execute(text(
+            "SELECT is_updatable, is_insertable_into FROM information_schema.views "
+            "WHERE table_schema = 'public' AND table_name = 'ledger_entries_with_status'")).one()
+        assert tuple(meta) == ("YES", "YES")
+
+        trg = {r[0]: r[1] for r in db.execute(text(
+            "SELECT tgname, tgenabled FROM pg_trigger WHERE tgrelid = 'ledger_entries'::regclass "
+            "AND tgname IN ('prevent_ledger_update', 'prevent_ledger_delete')"))}
+        assert trg == {"prevent_ledger_update": "O", "prevent_ledger_delete": "O"}   # enabled
+        on_view = db.execute(text(
+            "SELECT count(*) FROM pg_trigger WHERE tgrelid = 'ledger_entries_with_status'::regclass")
+        ).scalar_one()
+        assert on_view == 0                    # the view has no triggers of its own
+
+        entry_id = db.execute(text("SELECT entry_id FROM ledger_entries LIMIT 1")).scalar_one()
+        before = db.execute(text("SELECT count(*), md5(string_agg(hash, '' ORDER BY chain_position)) "
+                                 "FROM ledger_entries")).one()
+        for stmt in ("UPDATE ledger_entries_with_status SET narrative = 'x' WHERE entry_id = :e",
+                     "DELETE FROM ledger_entries_with_status WHERE entry_id = :e"):
+            with pytest.raises(Exception) as exc:
+                db.execute(text(stmt), {"e": entry_id})
+            assert "Ledger entries are immutable" in str(exc.value), stmt   # the trigger, not something else
             db.rollback()
+        with pytest.raises(Exception) as exc:                                # PostgreSQL itself
+            db.execute(text("UPDATE ledger_entries_with_status SET status = 'X' WHERE entry_id = :e"),
+                       {"e": entry_id})
+        assert "status" in str(exc.value) and "Ledger entries are immutable" not in str(exc.value)
+        db.rollback()
+        after = db.execute(text("SELECT count(*), md5(string_agg(hash, '' ORDER BY chain_position)) "
+                                "FROM ledger_entries")).one()
+        assert tuple(after) == tuple(before)
     finally:
+        db.rollback()
         db.close()
 
 

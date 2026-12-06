@@ -63,7 +63,7 @@ Schema/payload validation errors raised before the key is acquired do not create
 * Rows that are already FAILED when the migration runs are classified from their stored response status code, not guessed:
   4xx→REJECTED, 5xx→FAILED, and rows with no stored status stay NULL. **Limitation:** a stored 4xx status is *evidence* that the request was refused, not proof of the original business outcome (the status mapping, error handling or retry behaviour may have differed when the row was written). The backfill is therefore a best-effort classification, should be labelled as such, and must not be presented as an audited historical fact. (Read-only check on `novapay_test` before Stage 3: 3,848 FAILED rows, `response_status` 403 x273, 404 x222, 409 x9, 422 x3,344, so every existing FAILED row would classify as REJECTED and none as FAILED. Stage 3 must re-check before applying.)
 
-## Decision 2: entry-level status is a read-only derived view
+## Decision 2: entry-level status is a derived view (read-only by use, not by PostgreSQL)
 Options considered:
 1. Mutable `status` column with a trigger exception for POSTED→REVERSED. **Rejected**: touches historical rows and weakens immutability.
 2. Derived view over entries, journals and reversal links. **Chosen.**
@@ -82,7 +82,22 @@ No change to `ledger_entries`, its triggers, hashes or chain positions. Refunds,
 set `reference_id` but are **not** reversals, so they never mark the original REVERSED; only a posted `REVERSAL` journal does.
 
 Compatibility: every historical entry classifies correctly with no data change; `verify_chain` is unaffected because the
-hash has no status input. The view is read-only and offers no write path.
+hash has no status input. **Correction (Stage 2 review):** the view is *not* read-only at the PostgreSQL level. `information_schema.views` reports
+`is_updatable = YES` and `is_insertable_into = YES` (every column except `status` is updatable), because it is a simple single-table view
+that PostgreSQL rewrites onto `ledger_entries`. Consequences, verified from the catalog and `EXPLAIN` (which shows `Update on ledger_entries le` /
+`Delete on ledger_entries le`):
+* **UPDATE and DELETE through the view are rejected only because the rewritten statement fires the BEFORE UPDATE / BEFORE DELETE row triggers
+  `prevent_ledger_update` / `prevent_ledger_delete` on `ledger_entries`** (`prevent_ledger_mutation()` raises *"Ledger entries are immutable. UPDATE and
+  DELETE operations are prohibited."*). The view adds no protection of its own and removes none. Row triggers fire per matching row, so a statement that
+  matches zero rows succeeds and changes nothing. Disabling those triggers would make the view writable, which is why they must stay enabled.
+* **UPDATE of the `status` column** is rejected by PostgreSQL itself (the column is not updatable).
+* **INSERT through the view is accepted by PostgreSQL** and lands in `ledger_entries`. `ledger_entries` has no INSERT trigger, so this is the same as inserting
+  into the table directly, which the application role is allowed to do (the app writes entries that way). The view creates no new capability, but it is also
+  not an insert barrier; hash-chain verification is what detects an entry that bypassed the posting service.
+* Privileges on the view mirror the table owner's (`novapay` has INSERT/UPDATE/DELETE on both). No REVOKE was applied.
+If a hard guarantee that the view cannot be written is wanted, options are `REVOKE INSERT, UPDATE, DELETE ON ledger_entries_with_status` (new migration; the owner
+can re-grant) or `INSTEAD OF` triggers that raise. Not done; awaiting a decision. The comment in migration 021 that says the view "is not auto-updatable" is wrong;
+it is left unedited because changing an applied migration changes its recorded checksum (the runner would report CHECKSUM_MISMATCH).
 
 Remaining deviation: there is still no physical `status` column on `ledger_entries` (A2.3 says "column"). Status is available only through the view.
 
