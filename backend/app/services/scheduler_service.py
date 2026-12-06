@@ -74,8 +74,13 @@ def backoff_seconds(attempts: int, base: int | None = None, cap: int | None = No
 
 def claim(db, job_name: str, run_date: date, *, mode: str = REPORT_ONLY, worker: str | None = None,
           max_attempts: int | None = None, stale_after: int | None = None,
-          now: datetime | None = None) -> Claim | None:
-    """Return a Claim if this worker may run the job now, else None. Commits its own bookkeeping."""
+          now: datetime | None = None, operator: str | None = None) -> Claim | None:
+    """Return a Claim if this worker may run the job now, else None. Commits its own bookkeeping.
+
+    A FAILED run with no next_retry_at (a terminal failure, or retries exhausted) is never retried automatically;
+    only an explicit `operator` claim may take it over. An operator can never override a SUCCEEDED run or a RUNNING run
+    with a fresh heartbeat.
+    """
     now = now or utcnow()
     worker = worker or worker_id()
     max_attempts = config.SCHEDULER_MAX_ATTEMPTS if max_attempts is None else max_attempts
@@ -102,9 +107,13 @@ def claim(db, job_name: str, run_date: date, *, mode: str = REPORT_ONLY, worker:
         reason = "already_succeeded"
     elif status == "RUNNING" and heartbeat > now - timedelta(seconds=stale_after):
         reason = "running_elsewhere"
+    elif operator and status == "FAILED":
+        reason = None                                   # explicit operator retry after investigation
     elif attempts >= max_attempts:
         reason = "attempts_exhausted"
-    elif status == "FAILED" and next_retry is not None and next_retry > now:
+    elif status == "FAILED" and next_retry is None:
+        reason = "operator_required"                    # terminal failure: no automatic retry
+    elif status == "FAILED" and next_retry > now:
         reason = "backoff"
     if reason:
         db.rollback()
@@ -112,6 +121,9 @@ def claim(db, job_name: str, run_date: date, *, mode: str = REPORT_ONLY, worker:
         return None
 
     takeover = status == "RUNNING"
+    if operator:
+        _log("job_operator_retry", job=job_name, run_date=run_date, operator=operator, previous_status=status,
+             previous_attempts=attempts)
     db.execute(text("""
         UPDATE job_runs SET status = 'RUNNING', attempts = attempts + 1, claimed_by = :w, mode = :m,
                started_at = :now, heartbeat_at = :now, finished_at = NULL, next_retry_at = NULL
@@ -119,6 +131,15 @@ def claim(db, job_name: str, run_date: date, *, mode: str = REPORT_ONLY, worker:
     db.commit()
     _log("job_claimed", job=job_name, run_date=run_date, attempts=attempts + 1, takeover=takeover)
     return Claim(rid, job_name, run_date, attempts + 1, mode)
+
+
+class TerminalJobFailure(Exception):
+    """A failure that retrying cannot fix (an integrity or validation finding, not an infrastructure problem).
+
+    The run is marked FAILED with its full detail, NO automatic retry is scheduled, and the next attempt needs an
+    explicit operator action (`scripts/scheduler.py retry`). Subclass this for such findings; any other exception is
+    treated as transient and retried with exponential backoff.
+    """
 
 
 class LostClaim(Exception):
@@ -136,7 +157,11 @@ def heartbeat(db, c: Claim, now: datetime | None = None) -> None:
 def finish_success(db, c: Claim, result: dict | None, now: datetime | None = None) -> None:
     n = db.execute(text("""
         UPDATE job_runs SET status = 'SUCCEEDED', finished_at = :now, heartbeat_at = :now,
-               result = CAST(:r AS jsonb), error = NULL, next_retry_at = NULL
+               result = CASE WHEN error IS NULL THEN CAST(:r AS jsonb)
+                             ELSE CAST(:r AS jsonb) || jsonb_build_object('previous_error', error,
+                                                                           'previous_attempts', attempts - 1)
+                        END,
+               error = NULL, next_retry_at = NULL
         WHERE id = :id AND status = 'RUNNING' AND attempts = :a"""),
         {"now": now or utcnow(), "r": json.dumps(result or {}, default=str), "id": c.id, "a": c.attempts}).rowcount
     db.commit()
@@ -144,10 +169,12 @@ def finish_success(db, c: Claim, result: dict | None, now: datetime | None = Non
         raise LostClaim(f"{c.job_name} {c.run_date}")
 
 
-def finish_failure(db, c: Claim, error: str, now: datetime | None = None, *, max_attempts: int | None = None) -> None:
+def finish_failure(db, c: Claim, error: str, now: datetime | None = None, *, max_attempts: int | None = None,
+                   terminal: bool = False) -> None:
     now = now or utcnow()
     max_attempts = config.SCHEDULER_MAX_ATTEMPTS if max_attempts is None else max_attempts
-    retry_at = None if c.attempts >= max_attempts else now + timedelta(seconds=backoff_seconds(c.attempts))
+    retry_at = (None if terminal or c.attempts >= max_attempts
+                else now + timedelta(seconds=backoff_seconds(c.attempts)))
     n = db.execute(text("""
         UPDATE job_runs SET status = 'FAILED', finished_at = :now, error = :e, next_retry_at = :r
         WHERE id = :id AND status = 'RUNNING' AND attempts = :a"""),
@@ -160,12 +187,14 @@ def finish_failure(db, c: Claim, error: str, now: datetime | None = None, *, max
 def run_job(job_name: str, run_date: date, fn: Callable[[object, Claim], dict | None], *,
             mode: str = REPORT_ONLY, now: datetime | None = None, worker: str | None = None,
             max_attempts: int | None = None, stale_after: int | None = None,
-            session_factory=SessionLocal) -> Outcome:
+            session_factory=SessionLocal, operator: str | None = None) -> Outcome:
     """Claim, run `fn(session, claim)` in a fresh session, record the outcome. Never raises for a job error."""
     book = session_factory()
     try:
+        if operator:
+            worker = f"operator:{operator}"[:100]
         c = claim(book, job_name, run_date, mode=mode, worker=worker, max_attempts=max_attempts,
-                  stale_after=stale_after, now=now)
+                  stale_after=stale_after, now=now, operator=operator)
         if c is None:
             return Outcome("SKIPPED", job_name, run_date, reason="not_claimed")
         started = time.perf_counter()
@@ -173,18 +202,22 @@ def run_job(job_name: str, run_date: date, fn: Callable[[object, Claim], dict | 
         try:
             result = fn(work, c) or {}
             work.rollback()                     # jobs commit their own work; never leave a transaction open
+            if isinstance(result, dict):
+                result.setdefault("duration_ms", round((time.perf_counter() - started) * 1000, 2))
         except Exception as exc:                # noqa: BLE001 - recorded, never swallowed silently
             work.rollback()
             msg = f"{type(exc).__name__}: {exc}"
+            terminal = isinstance(exc, TerminalJobFailure)
             try:
-                finish_failure(book, c, msg, now=now, max_attempts=max_attempts)
+                finish_failure(book, c, msg, now=now, max_attempts=max_attempts, terminal=terminal)
             except LostClaim:
                 _log("job_result_discarded", job=job_name, run_date=run_date, attempts=c.attempts)
                 return Outcome("SKIPPED", job_name, run_date, c.attempts, reason="lost_claim")
             _log("job_failed", job=job_name, run_date=run_date, attempts=c.attempts, error=msg,
-                 duration_ms=round((time.perf_counter() - started) * 1000, 2))
+                 terminal=terminal, duration_ms=round((time.perf_counter() - started) * 1000, 2))
             _record_check(job_name, "FAILED", msg)
-            return Outcome("FAILED", job_name, run_date, c.attempts, error=msg)
+            return Outcome("FAILED", job_name, run_date, c.attempts, error=msg,
+                           reason="terminal_operator_required" if terminal else None)
         finally:
             work.close()
         try:
@@ -194,7 +227,7 @@ def run_job(job_name: str, run_date: date, fn: Callable[[object, Claim], dict | 
             return Outcome("SKIPPED", job_name, run_date, c.attempts, reason="lost_claim")
         _log("job_succeeded", job=job_name, run_date=run_date, attempts=c.attempts, mode=c.mode,
              duration_ms=round((time.perf_counter() - started) * 1000, 2))
-        _record_check(job_name, "OK", json.dumps(result, default=str)[:500])
+        _record_check(job_name, "OK", str(result.get("summary") or json.dumps(result, default=str))[:500])
         return Outcome("SUCCEEDED", job_name, run_date, c.attempts, result=result)
     finally:
         book.close()
@@ -244,7 +277,8 @@ def parse_hhmm(value: str) -> tuple[int, int]:
 
 
 def scheduled_time(spec: JobSpec) -> tuple[int, int]:
-    return parse_hhmm(os.getenv(f"NOVAPAY_SCHEDULE_{spec.name.upper()}_AT", spec.default_time))
+    # An unset OR empty variable (as docker compose passes when unconfigured) means "use the default".
+    return parse_hhmm(os.getenv(f"NOVAPAY_SCHEDULE_{spec.name.upper()}_AT") or spec.default_time)
 
 
 def due_run_date(spec: JobSpec, now: datetime) -> date | None:

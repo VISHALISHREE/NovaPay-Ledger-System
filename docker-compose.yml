@@ -69,6 +69,9 @@ services:
       DATABASE_URL: postgresql+psycopg://novapay:${POSTGRES_PASSWORD:?}@db:5432/novapay
       NOVAPAY_SCHEDULER_JOBS: ${NOVAPAY_SCHEDULER_JOBS:-}
       NOVAPAY_SCHEDULER_POLL_SECONDS: ${NOVAPAY_SCHEDULER_POLL_SECONDS:-30}
+      # UTC "HH:MM". Unset/empty = the job's default (EOD 23:55, hash verification 02:00).
+      NOVAPAY_SCHEDULE_EOD_TRIAL_BALANCE_AT: ${NOVAPAY_SCHEDULE_EOD_TRIAL_BALANCE_AT:-}
+      NOVAPAY_SCHEDULE_HASH_CHAIN_VERIFICATION_AT: ${NOVAPAY_SCHEDULE_HASH_CHAIN_VERIFICATION_AT:-}
     command: ["python", "scripts/scheduler.py", "run"]
     healthcheck:
       disable: true

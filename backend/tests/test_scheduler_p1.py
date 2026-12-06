@@ -97,9 +97,10 @@ def test_succeeded_run_is_never_repeated_for_that_date_but_next_date_runs():
 def test_result_and_mode_are_recorded_and_default_is_report_only():
     job = _job()
     out = run_job(job, D0, Counter(result={"balanced": True, "accounts": 3}), now=T0)
-    assert out.result == {"balanced": True, "accounts": 3}
+    assert {k: v for k, v in out.result.items() if k != "duration_ms"} == {"balanced": True, "accounts": 3}
+    assert out.result["duration_ms"] >= 0                    # the runner adds the measured duration
     st = _row(job)
-    assert st.result == {"balanced": True, "accounts": 3} and st.mode == "REPORT_ONLY" and st.error is None
+    assert st.result == out.result and st.mode == "REPORT_ONLY" and st.error is None
     assert st.finished_at is not None
 
 
@@ -352,3 +353,89 @@ def test_migration_024_touches_no_ledger_object():
     body = "\n".join(l for l in MIGRATION.read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("--"))
     assert not re.search(r"\b(ledger_entries|journal_transactions|ledger_chain_state)\b", body, re.I)
     assert not re.search(r"\b(truncate|delete\s+from|disable\s+trigger|insert\s+into)\b", body, re.I)
+
+
+# ------------------------------------------------------------------ terminal failures and operator retry (Stage 5)
+class _Terminal(svc.TerminalJobFailure):
+    pass
+
+
+def test_terminal_failure_schedules_no_retry_and_keeps_full_detail():
+    job = _job()
+
+    def fn(db, c):
+        raise _Terminal("integrity finding: " + "x" * 50)
+    out = run_job(job, D0, fn, now=T0)
+    assert (out.status, out.reason) == ("FAILED", "terminal_operator_required")
+    st = _row(job)
+    assert st.status == "FAILED" and st.next_retry_at is None and "integrity finding" in st.error
+    for later in (T0 + timedelta(hours=1), T0 + timedelta(days=30)):
+        assert run_job(job, D0, fn, now=later).status == "SKIPPED"
+    assert _row(job).attempts == 1
+
+
+def test_tick_does_not_retry_a_terminal_failure():
+    job = _job()
+    state = Counter()
+
+    def fn(db, c):
+        state(db, c)
+        raise _Terminal("finding")
+    spec = JobSpec(job, "00:00", fn)
+    svc.REGISTRY[job] = spec
+    try:
+        assert [o.status for o in svc.tick(now=T0, enabled=(job,))] == ["FAILED"]
+        for i in range(1, 4):                          # stay on the same UTC date (23:57-23:59); a new date is a new run
+            assert [o.status for o in svc.tick(now=T0 + timedelta(minutes=i), enabled=(job,))] == ["SKIPPED"]
+        assert state.calls == 1
+    finally:
+        svc.REGISTRY.pop(job, None)
+
+
+def test_operator_retry_is_the_only_way_past_a_terminal_failure_and_is_recorded():
+    job = _job()
+    calls = Counter(fail_first=0)
+    seq = {"n": 0}
+
+    def fn(db, c):
+        seq["n"] += 1
+        if seq["n"] == 1:
+            raise _Terminal("finding A")
+        return {"fixed": True}
+    assert run_job(job, D0, fn, now=T0).status == "FAILED"
+    ok = run_job(job, D0, fn, now=T0 + timedelta(minutes=5), operator="carol")
+    assert (ok.status, ok.attempts) == ("SUCCEEDED", 2)
+    st = _row(job)
+    assert st.result["previous_error"].endswith("finding A") and st.claimed_by == "operator:carol"
+
+
+def test_operator_cannot_override_a_succeeded_or_a_live_run():
+    job = _job()
+    db = SessionLocal()
+    try:
+        c = claim(db, job, D0, worker="w1", now=T0)                         # live RUNNING
+        assert claim(db, job, D0, now=T0 + timedelta(seconds=10), operator="dave") is None
+        svc.finish_success(db, c, {"ok": 1}, now=T0 + timedelta(seconds=20))
+        assert claim(db, job, D0, now=T0 + timedelta(hours=1), operator="dave") is None
+        assert _row(job).status == "SUCCEEDED" and _row(job).attempts == 1
+    finally:
+        db.close()
+
+
+def test_operator_retry_ignores_exhausted_attempts_and_backoff():
+    job = _job()
+    fn = Counter(fail_first=3)
+    t = T0
+    for _ in range(3):
+        run_job(job, D0, fn, now=t, max_attempts=3)
+        t += timedelta(hours=2)
+    assert _row(job).status == "FAILED" and _row(job).next_retry_at is None
+    assert run_job(job, D0, fn, now=t, max_attempts=3).status == "SKIPPED"      # exhausted
+    ok = run_job(job, D0, fn, now=t, max_attempts=3, operator="erin")
+    assert (ok.status, ok.attempts) == ("SUCCEEDED", 4)
+
+
+def test_infrastructure_style_failure_without_terminal_marker_still_backs_off():
+    job = _job()
+    run_job(job, D0, Counter(fail_first=1), now=T0)
+    assert _row(job).next_retry_at == T0 + timedelta(seconds=svc.backoff_seconds(1))

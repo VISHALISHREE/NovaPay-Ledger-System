@@ -11,7 +11,8 @@ Docker suite. The earlier full-requirement audit is not reproduced here. Source 
 | 4 | Additive lifecycle API field | Done | `lifecycle_state` on journal responses; OpenAPI schemas added |
 | 5 | A9 stale PROCESSING cleanup | Open | Not added. Stage 7 must show whether a committed stale PROCESSING row can exist |
 | 6 | A9 process-kill / expiry tests | Open | Simulated interruptions exist (`test_idempotency_p1.py`); real process kill not done |
-| 7 | A6.1 scheduled EOD trial balance | Open | Foundation only (Stage 4); job arrives in Stage 5 |
+| 7 | A6.1 scheduled EOD trial balance | Done (opt-in, not enabled by default) | `eod_trial_balance` job: per-currency, read-only, fails if any currency is unbalanced. `test_scheduled_jobs_p1.py` (balanced, unbalanced scratch, multi-currency, empty ledger, duplicate, concurrent, retry/recovery, no backfill, read-only). No alert channel beyond `system_checks`/logs. An unbalanced result is terminal (no automatic retry; operator `retry` required) |
+| 7b | Nightly hash-chain verification | Done (opt-in, not enabled by default) | `hash_chain_verification` job on the existing verifier; corruption detected on scratch data only (hash replaced, amount altered, link broken, entry missing, chain head mismatch); overlap prevented by an advisory lock; a finding is terminal (no automatic retry, operator `retry` required, details preserved), infrastructure failures retry with backoff. Real run on `novapay_test`: VERIFIED, 273,152 entries |
 | 8 | A3 nightly FX revaluation | Open | Foundation only; report-only job arrives in Stage 6; **no unattended posting** |
 | 9 | Scheduler duplicate protection, retries, recovery | Done (framework) | `job_runs` + `scheduler_service.py`; `test_scheduler_p1.py` (concurrent claim, backoff, max attempts, stale takeover, lost claim) |
 | 10 | A7.2 native partitioning of `ledger_entries` | Deviation (documented) | ADR-003 / D3. Not implemented by decision |
