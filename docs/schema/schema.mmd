@@ -132,6 +132,9 @@ erDiagram
         varchar_12_ status "NOT NULL"
         integer response_status
         jsonb response_body
+        varchar_10_ failure_class
+        boolean failure_class_backfilled "NOT NULL"
+
         uuid journal_id
         timestamptz created_at "NOT NULL"
         timestamptz updated_at "NOT NULL"

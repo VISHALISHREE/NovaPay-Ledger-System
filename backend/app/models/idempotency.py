@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CHAR, DateTime, ForeignKey, Integer, String, text
+from sqlalchemy import BigInteger, Boolean, CHAR, DateTime, ForeignKey, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -20,6 +20,9 @@ class IdempotencyKey(Base):
     status: Mapped[str] = mapped_column(String(12), nullable=False)
     response_status: Mapped[int | None] = mapped_column(Integer)
     response_body: Mapped[dict | None] = mapped_column(JSONB)
+    failure_class: Mapped[str | None] = mapped_column(String(10))
+    failure_class_backfilled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false"), default=False)
     journal_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("journal_transactions.journal_id")
     )

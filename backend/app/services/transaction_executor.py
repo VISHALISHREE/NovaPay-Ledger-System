@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app import config
@@ -40,6 +40,7 @@ from app.services.balance_service import InsufficientBalanceError
 from app.services.ledger_service import (
     IdempotencyConflictError, LedgerValidationError, post_transaction,
 )
+from app.services.lifecycle import classify_failure, lifecycle_state
 from app.services.transactions import get_handler
 
 ENDPOINT = "POST /api/v1/transactions"
@@ -88,6 +89,14 @@ def translate(exc: Exception) -> ApiError | None:
     return None
 
 
+def _has_posted_reversal(db, journal_id) -> bool:
+    """Same predicate as the ledger_entries_with_status view (migration 021); served by
+    uq_one_posted_reversal_per_original."""
+    return db.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM journal_transactions WHERE reference_id = :j "
+        "AND transaction_type = 'REVERSAL' AND status = 'POSTED')"), {"j": journal_id}).scalar_one()
+
+
 def render_journal(db, journal_id) -> dict:
     journal = db.execute(
         select(JournalTransaction).where(
@@ -103,6 +112,7 @@ def render_journal(db, journal_id) -> dict:
         "journal_id": str(journal.journal_id),
         "transaction_type": journal.transaction_type,
         "status": journal.status,
+        "lifecycle_state": lifecycle_state(journal.status, _has_posted_reversal(db, journal.journal_id)),
         "description": journal.description,
         "created_by": journal.created_by,
         "posted_at": journal.posted_at.isoformat() if journal.posted_at else None,
@@ -159,6 +169,8 @@ def _acquire(idem, user_id, key, request_hash):
             existing.status = "PROCESSING"
             existing.response_status = None
             existing.response_body = None
+            existing.failure_class = None
+            existing.failure_class_backfilled = False
             existing.journal_id = None
             existing.expires_at = expires
             existing.updated_at = now
@@ -173,6 +185,8 @@ def _acquire(idem, user_id, key, request_hash):
 
         # FAILED (retry allowed) or an abandoned PROCESSING row.
         existing.status = "PROCESSING"
+        existing.failure_class = None            # a retried key is no longer failed (ADR-008)
+        existing.failure_class_backfilled = False
         existing.updated_at = now
         return "OWN", existing.generation
 
@@ -271,6 +285,8 @@ def _process_transaction(user_id, client_key, body) -> Result:
             row.status = "FAILED"
             row.response_status = api_error.status
             row.response_body = error_body(api_error, "stored")
+            row.failure_class = classify_failure(api_error.status)
+            row.failure_class_backfilled = False
             row.updated_at = datetime.now(timezone.utc)
             idem.commit()
             _log(handler, user_id, client_key, None, "FAILED", started, api_error)

@@ -27,8 +27,8 @@ Facts about the current code (verified by reading it, and by read-only queries o
 | INITIATED | Implicit: the request is accepted and the idempotency row is inserted | Documented only |
 | PROCESSING | `idempotency_keys.status = 'PROCESSING'` while the request runs. No journal exists yet | Implemented (pre-existing) |
 | POSTED | `journal_transactions.status = 'POSTED'` and entries exist | Implemented (pre-existing) |
-| FAILED | `idempotency_keys.status = 'FAILED'` with `failure_class = 'FAILED'` | Column planned (Stage 3) |
-| REJECTED | `idempotency_keys.status = 'FAILED'` with `failure_class = 'REJECTED'` | Planned (Stage 3) |
+| FAILED | `idempotency_keys.status = 'FAILED'` with `failure_class = 'FAILED'` | **Implemented (Stage 3, migration 022)** |
+| REJECTED | `idempotency_keys.status = 'FAILED'` with `failure_class = 'REJECTED'` | **Implemented (Stage 3, migration 022)** |
 | REVERSED | **Derived**: a POSTED `REVERSAL` journal references the original. The original row is never updated | View planned (Stage 2) |
 | REVERSAL_PENDING | **Not applicable.** Reversals post immediately in one step; there is no approval workflow. A maker-checker flow was explicitly declined | Documented deviation |
 
@@ -53,13 +53,16 @@ Allowed transitions (anything else is forbidden and must be impossible through t
 
 Schema/payload validation errors raised before the key is acquired do not create a key row and so have no lifecycle state.
 
-### Failure classification rules (to be implemented and tested in Stage 3, defined here first)
+### Failure classification rules (defined first, implemented and tested in Stage 3)
 * **REJECTED**: the system understood the request and refused it by rule. Any `ApiError` with HTTP status 400–499
   (validation, authorization, not found, insufficient balance, limit exceeded, already reversed, conflict).
 * **FAILED**: the system could not complete a valid request. Any `ApiError` with HTTP status 500–599, and any other
   failure that the executor records on the key row.
 * Unexpected exceptions that roll back the bookkeeping session leave no key row, so they have no class.
-* `failure_class` is NULL unless `status = 'FAILED'`. Allowed values: `REJECTED`, `FAILED`. A check constraint will enforce both.
+* `failure_class` is NULL unless `status = 'FAILED'`. Allowed values: `REJECTED`, `FAILED`. Check constraints enforce both (`idempotency_keys_failure_class_check`), and a retried or completed key has the class cleared by the application (a stale class would violate the constraint).
+* `failure_class_backfilled` (added by migration 022) is TRUE only for rows classified by the migration from `response_status`; rows with no stored status stay NULL. Rows written by the application are never marked backfilled.
+* Additive API field: every journal response (POST, replay and `GET /transactions/{id}`) carries `lifecycle_state` (`POSTED` or `REVERSED`). It is derived at read time with the same predicate as the Stage 2 view. `status` is unchanged (the original journal stays `POSTED`). A replayed idempotent response is the stored snapshot of the original reply, so it keeps the state it had then; use GET for the live state. There is no endpoint that exposes a failed key's class yet; it is persisted for operations and later reporting.
+* Known edge: a transient 409 such as `TXN_4091` ("positions changed, retry") is a 4xx and so is classed REJECTED; the class follows the HTTP outcome.
 * Rows that are already FAILED when the migration runs are classified from their stored response status code, not guessed:
   4xx→REJECTED, 5xx→FAILED, and rows with no stored status stay NULL. **Limitation:** a stored 4xx status is *evidence* that the request was refused, not proof of the original business outcome (the status mapping, error handling or retry behaviour may have differed when the row was written). The backfill is therefore a best-effort classification, should be labelled as such, and must not be presented as an audited historical fact. (Read-only check on `novapay_test` before Stage 3: 3,848 FAILED rows, `response_status` 403 x273, 404 x222, 409 x9, 422 x3,344, so every existing FAILED row would classify as REJECTED and none as FAILED. Stage 3 must re-check before applying.)
 
