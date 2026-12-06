@@ -91,16 +91,66 @@ paths:
               title: Body
       responses:
         '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
+          description: "Transaction posted. lifecycle_state is derived at read time (see JournalResponse)."
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                $ref: '#/components/schemas/JournalResponse'
+        '200':
+          description: "Replay: the stored response of an earlier request with the same key and body. It is a snapshot taken when the request first succeeded, so lifecycle_state may no longer be current; use GET for the live state."
+          headers:
+            Idempotent-Replayed:
+              description: "Present and `true` when the stored response of an earlier identical request is returned."
+              schema:
+                type: string
+                enum:
+                - 'true'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalResponse'
+        '400':
+          description: "Malformed request (BAD_REQUEST), for example a missing or invalid X-Idempotency-Key."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: "Missing or invalid actor (AUTHENTICATION_ERROR)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "Not permitted (AUTHORISATION_ERROR)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: "Referenced entity not found (*_NOT_FOUND)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: "Idempotency conflict (IDEMPOTENCY_CONFLICT) or a transient conflict (CONFLICT, code TXN_4091, retryable)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: "Validation error or business-rule refusal. The application returns its own error body here (ErrorResponse), not FastAPI's default HTTPValidationError."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: "Service unavailable (SERVICE_UNAVAILABLE); the Retry-After header is set."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/transactions/{journal_id}/reversal:
     post:
       tags:
@@ -144,16 +194,66 @@ paths:
               title: Body
       responses:
         '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
+          description: "Reversal journal posted."
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                $ref: '#/components/schemas/JournalResponse'
+        '200':
+          description: "Replay of an earlier identical request (stored snapshot)."
+          headers:
+            Idempotent-Replayed:
+              description: "Present and `true` when the stored response of an earlier identical request is returned."
+              schema:
+                type: string
+                enum:
+                - 'true'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalResponse'
+        '400':
+          description: "Malformed request (BAD_REQUEST)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: "Missing or invalid actor (AUTHENTICATION_ERROR)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "Not permitted (AUTHORISATION_ERROR)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: "Referenced entity not found (*_NOT_FOUND)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: "Idempotency conflict (IDEMPOTENCY_CONFLICT) or a transient conflict (CONFLICT, code TXN_4091, retryable)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: "Validation error or business-rule refusal. The application returns its own error body here (ErrorResponse), not FastAPI's default HTTPValidationError."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: "Service unavailable (SERVICE_UNAVAILABLE); the Retry-After header is set."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/transactions/{journal_id}:
     get:
       tags:
@@ -180,16 +280,23 @@ paths:
           nullable: true
       responses:
         '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-        '422':
-          description: Validation Error
+          description: "The journal with its entries. lifecycle_state is live: REVERSED once a POSTED reversal journal references it."
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                $ref: '#/components/schemas/JournalResponse'
+        '401':
+          description: "Missing or invalid actor."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: "No such journal, or the actor is not a participant (deliberately indistinguishable)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/transaction-types:
     get:
       tags:
@@ -1101,6 +1208,113 @@ paths:
               schema: {}
 components:
   schemas:
+    ErrorResponse:
+      type: object
+      description: "Structured error body used by every handled error (spec A10)."
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - type
+          - code
+          - message
+          - details
+          - request_id
+          - timestamp
+          properties:
+            type:
+              type: string
+              example: INSUFFICIENT_BALANCE
+            code:
+              type: string
+              example: TXN_4001
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+            request_id:
+              type: string
+            timestamp:
+              type: string
+              format: date-time
+    JournalEntry:
+      type: object
+      required:
+      - entry_id
+      - account_id
+      - entry_type
+      - amount
+      - currency
+      - chain_position
+      properties:
+        entry_id:
+          type: string
+          format: uuid
+        account_id:
+          type: integer
+          format: int64
+        entry_type:
+          type: string
+          enum:
+          - DEBIT
+          - CREDIT
+        amount:
+          type: string
+          description: "Decimal with exactly four places, for example 1000.0000."
+          example: '1000.0000'
+        currency:
+          type: string
+        narrative:
+          type: string
+          nullable: true
+        chain_position:
+          type: integer
+          format: int64
+    JournalResponse:
+      type: object
+      required:
+      - journal_id
+      - transaction_type
+      - status
+      - lifecycle_state
+      - created_by
+      - entries
+      properties:
+        journal_id:
+          type: string
+          format: uuid
+        transaction_type:
+          type: string
+        status:
+          type: string
+          description: "Stored journal status. A POSTED journal stays POSTED; it is never rewritten to REVERSED."
+          enum:
+          - DRAFT
+          - POSTED
+          - REVERSED
+        lifecycle_state:
+          type: string
+          description: "Derived at read time. REVERSED when a POSTED REVERSAL journal references this journal, otherwise equal to status. Added in P1 Step 2 Stage 3 (ADR-008)."
+          enum:
+          - DRAFT
+          - POSTED
+          - REVERSED
+        description:
+          type: string
+          nullable: true
+        created_by:
+          type: string
+        posted_at:
+          type: string
+          format: date-time
+          nullable: true
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/JournalEntry'
     HTTPValidationError:
       properties:
         detail:
