@@ -2,6 +2,7 @@
 
   eod_trial_balance        23:55 UTC  per-currency trial balance from the ledger; FAILS if any currency is unbalanced
   hash_chain_verification  02:00 UTC  full hash-chain verification (same engine as scripts/verify_hashes.py)
+  fx_revaluation_report    23:30 UTC  REPORT-ONLY foreign-currency exposure and unrealised-FX figures; posts nothing
 
 Each job runs inside one `READ ONLY` transaction (so an accidental write raises instead of persisting) and takes a
 transaction-scoped advisory lock so two executions can never overlap, even for different run dates. Neither job
@@ -19,9 +20,11 @@ from app.services import scheduler_service as svc
 from app.services.audit_service import verify_chain
 from app.services.scheduler_service import JobBusy, JobSpec, TerminalJobFailure  # noqa: F401 (JobBusy re-exported)
 from app.services import trial_balance_service as tb
+from app.services.fx_revaluation_report import compute_fx_report
 
 EOD_JOB = "eod_trial_balance"
 HASH_JOB = "hash_chain_verification"
+FX_JOB = "fx_revaluation_report"
 
 
 class TrialBalanceUnbalanced(TerminalJobFailure):
@@ -110,5 +113,20 @@ def hash_chain_verification(db, claim) -> dict:
     return verify_hash_chain(db)
 
 
+# ----------------------------------------------------------------------------- FX report (REPORT ONLY, never posts)
+def fx_revaluation_report(db, claim) -> dict:
+    """Exposure, rate health and the unrealised result revaluation WOULD book. Reads only; the READ ONLY transaction
+    makes any write raise. An incomplete valuation (missing/stale rate) is reported, not retried: it succeeds with
+    `complete=false`, `check_status=WARNING` and a warning log, because only new rates can fix it, not a retry."""
+    begin_read_only(db)
+    lock_or_busy(db, FX_JOB)
+    report = compute_fx_report(db, svc.utcnow(), claim.run_date)
+    if not report["complete"]:
+        svc._log("fx_report_incomplete", run_date=claim.run_date, unvalued=[u["currency"] for u in report["unvalued"]],
+                 rate_issues=report["rate_issues"], errors=report["errors"])
+    return report
+
+
 svc.register(JobSpec(EOD_JOB, "23:55", eod_trial_balance))
 svc.register(JobSpec(HASH_JOB, "02:00", hash_chain_verification))
+svc.register(JobSpec(FX_JOB, "23:30", fx_revaluation_report))

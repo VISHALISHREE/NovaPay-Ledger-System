@@ -289,7 +289,9 @@ def run_job(job_name: str, run_date: date, fn: Callable[[object, Claim], dict | 
             return Outcome("SKIPPED", job_name, run_date, c.attempts, reason="lost_claim")
         _log("job_succeeded", job=job_name, run_date=run_date, attempts=c.attempts, mode=c.mode,
              duration_ms=round((time.perf_counter() - started) * 1000, 2))
-        _record_check(job_name, "OK", str(result.get("summary") or json.dumps(result, default=str))[:500])
+        # A job may report "WARNING" (e.g. an incomplete report-only FX valuation); everything else is "OK".
+        check = result.get("check_status", "OK") if isinstance(result, dict) else "OK"
+        _record_check(job_name, check, str(result.get("summary") or json.dumps(result, default=str))[:500])
         return Outcome("SUCCEEDED", job_name, run_date, c.attempts, result=result)
     finally:
         book.close()
