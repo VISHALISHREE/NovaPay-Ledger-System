@@ -167,11 +167,24 @@ the change affects scheduling only, no ledger row, hash, chain position or balan
 ledger-level idempotency guard (for FX revaluation, `ALREADY_REVALUED`), not on this classification. A third-party driver exception that
 is not wrapped by SQLAlchemy would be terminal, which is the safe direction.
 
-## Decision 4: stale PROCESSING cleanup is not added speculatively
-A9 asks for a job that marks PROCESSING keys older than 5 minutes as FAILED. ADR-005 argues the job has nothing to clean up
-because the PROCESSING row is held in an uncommitted transaction. Stage 7 will inspect the real transaction boundaries,
-test them (including a real process kill), and report whether a committed stale PROCESSING row can ever exist. A job is
-added only if that evidence shows a real case. Until then this remains an open verification, not a finished claim.
+## Decision 4: no stale PROCESSING cleanup job (verified by real process kill, Stage 7)
+A9 asks for a job that marks PROCESSING keys older than 5 minutes as FAILED. **Finding:** the PROCESSING row is INSERTed in the
+request's bookkeeping transaction, which stays open until the row is COMPLETED/FAILED; it is never committed as PROCESSING. A process
+killed at any lifecycle point (after the INSERT, before the journal COMMIT, after the journal COMMIT, after the bookkeeping COMMIT)
+leaves no PROCESSING row: PostgreSQL rolls the dead connection back and a duplicate that was blocked on the unique index becomes the
+owner. The only durable state that can exist without a bookkeeping row is a committed journal (kill between the journal and
+bookkeeping commits); the globally unique ledger key `<user>:<key>:g<n>` prevents a second posting and a retry adopts that journal.
+Therefore **no cleanup job is added**: there is nothing for it to clean. A committed stale PROCESSING row can only come from legacy or
+manual data; it is listed by the read-only `transaction_executor.stale_processing_keys()` and recovered by retrying the same request,
+which takes it over under its row lock (same generation, same ledger key). A live owner is never taken over: its row is uncommitted,
+so a duplicate blocks until the owner commits (it then replays) or dies (it then owns the key).
+
+**Defect found and fixed:** after a kill between the journal commit and the bookkeeping commit, a retry re-ran `check_limits`
+before `post_transaction` could recognise its own journal; one-shot guards (`BILL_ALREADY_PAID`, `ALREADY_BILLED`,
+`PROMO_ALREADY_USED`, `ALREADY_REVALUED`) then rejected a request that had posted. `_execute` now skips `check_limits` only when a
+journal already exists under this request's own ledger key; `post_transaction` still verifies identical entries
+(`IDEMPOTENCY_CONFLICT` otherwise) and a different key for the same business object still runs every check. No lifecycle or schema
+change. Evidence and limits (24 h key expiry starts a new generation; the HTTP layer is not killed): `docs/crash-recovery-evidence.md`.
 
 ## Decision 5: identity normalisation at the authentication boundary (planned)
 `created_by` is stripped inside `post_transaction` (P1 Step 1), while ownership checks, the ledger key, `idempotency_keys.user_id`

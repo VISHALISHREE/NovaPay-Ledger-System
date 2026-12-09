@@ -131,6 +131,22 @@ def render_journal(db, journal_id) -> dict:
     }
 
 
+def stale_processing_keys(db, older_than_seconds: int = 900) -> list[dict]:
+    """READ-ONLY: committed idempotency rows still PROCESSING and untouched for `older_than_seconds`.
+
+    This code never COMMITS a PROCESSING row (the INSERT lives in the request's open transaction and is rolled back if
+    the process dies), so on a healthy system this list is empty; a row here means a legacy/manual/partial state. It is
+    recovered simply by retrying the same request: `_acquire` takes the row over under its row lock.
+    """
+    rows = db.execute(text("""
+        SELECT user_id, idempotency_key, generation, status, journal_id, expires_at, updated_at,
+               EXTRACT(EPOCH FROM (now() - updated_at))::bigint AS age_seconds
+        FROM idempotency_keys
+        WHERE status = 'PROCESSING' AND updated_at < now() - make_interval(secs => :s)
+        ORDER BY updated_at"""), {"s": older_than_seconds}).mappings().all()
+    return [dict(r) for r in rows]
+
+
 def _acquire(idem, user_id, key, request_hash):
     """Return ("OWN", generation) or ("REPLAY", stored_body)."""
 
@@ -195,6 +211,11 @@ def _acquire(idem, user_id, key, request_hash):
     raise retryable_conflict("Could not acquire idempotency key; retry.")
 
 
+def _journal_exists(db, ledger_key) -> bool:
+    return db.execute(select(JournalTransaction.journal_id)
+                      .where(JournalTransaction.idempotency_key == ledger_key)).first() is not None
+
+
 def _execute(work, handler, payload, user_id, ledger_key):
     built = handler.build(work, payload, user_id)
 
@@ -204,7 +225,14 @@ def _execute(work, handler, payload, user_id, ledger_key):
         work,
         [e["account_id"] for e in built.entries] + list(built.extra_lock_ids),
     )
-    handler.check_limits(work, payload, built)
+    # Crash recovery (Stage 7): if a journal already exists under THIS request's ledger key, the journal committed but
+    # the bookkeeping row did not (the process died in between). Limit and one-shot checks (BILL_ALREADY_PAID,
+    # ALREADY_BILLED, PROMO_ALREADY_USED, ...) would now trip over the request's OWN journal and wrongly reject a
+    # request that DID post, so they are skipped for exactly this key. Nothing can post: post_transaction below finds
+    # the journal, verifies the entries are identical (a different request is an IDEMPOTENCY_CONFLICT) and returns it.
+    # A NEW key for the same business object still runs every check.
+    if not _journal_exists(work, ledger_key):
+        handler.check_limits(work, payload, built)
 
     posted = post_transaction(
         work,

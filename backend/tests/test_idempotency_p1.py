@@ -8,10 +8,9 @@ Current design recap (transaction_executor.py):
   * the ledger-level key `<user>:<key>:g<generation>` is globally UNIQUE and is the backstop that
     prevents a second posting even if the bookkeeping row was lost.
 
-"Interrupted request" is simulated by making one internal step raise at a precise point. A real
-SIGKILL of the API process is NOT simulated here (that would need a process-level harness); the
-rolled-back-session behaviour is what a dropped connection produces, but that equivalence is an
-inference from the code, not something these tests prove.
+"Interrupted request" is simulated here by making one internal step raise at a precise point. REAL operating-system
+process termination (a worker killed at four lifecycle points) is covered separately in test_crash_recovery_p1.py
+(P1 Step 2 Stage 7; evidence in docs/crash-recovery-evidence.md), which also shows the dropped-connection rollback.
 """
 
 import threading
