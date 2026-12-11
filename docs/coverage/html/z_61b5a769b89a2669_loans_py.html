@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_61b5a769b89a2669_merchant_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-05 19:07 +0000
+            created at 2026-12-11 10:56 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -105,7 +105,7 @@
     <p class="run"><span class="n"><a id="t23" href="#t23">23</a></span><span class="t"><span class="key">from</span> <span class="nam">pydantic</span> <span class="key">import</span> <span class="nam">Field</span><span class="op">,</span> <span class="nam">field_validator</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t24" href="#t24">24</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t25" href="#t25">25</a></span><span class="t"><span class="key">from</span> <span class="nam">app</span> <span class="key">import</span> <span class="nam">config</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t26" href="#t26">26</a></span><span class="t"><span class="key">from</span> <span class="nam">app</span><span class="op">.</span><span class="nam">errors</span> <span class="key">import</span> <span class="nam">ApiError</span><span class="op">,</span> <span class="nam">business_rule</span><span class="op">,</span> <span class="nam">not_found</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t26" href="#t26">26</a></span><span class="t"><span class="key">from</span> <span class="nam">app</span><span class="op">.</span><span class="nam">errors</span> <span class="key">import</span> <span class="nam">ApiError</span><span class="op">,</span> <span class="nam">business_rule</span><span class="op">,</span> <span class="nam">retryable_conflict</span><span class="op">,</span> <span class="nam">not_found</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t27" href="#t27">27</a></span><span class="t"><span class="key">from</span> <span class="nam">app</span><span class="op">.</span><span class="nam">services</span><span class="op">.</span><span class="nam">transactions</span><span class="op">.</span><span class="nam">base</span> <span class="key">import</span> <span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t28" href="#t28">28</a></span><span class="t">    <span class="nam">Amount</span><span class="op">,</span> <span class="nam">BasePayload</span><span class="op">,</span> <span class="nam">BuiltTransaction</span><span class="op">,</span> <span class="nam">Currency</span><span class="op">,</span> <span class="nam">TransactionHandler</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t29" href="#t29">29</a></span><span class="t">    <span class="nam">register</span><span class="op">,</span> <span class="nam">_reject_float</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
@@ -367,12 +367,11 @@
     <p class="pln"><span class="n"><a id="t285" href="#t285">285</a></span><span class="t">        <span class="com"># Wallet is locked: recompute and make sure nobody paid in between.</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t286" href="#t286">286</a></span><span class="t">        <span class="nam">_</span><span class="op">,</span> <span class="nam">k</span><span class="op">,</span> <span class="op">*</span><span class="nam">_</span> <span class="op">=</span> <span class="nam">self</span><span class="op">.</span><span class="nam">_split</span><span class="op">(</span><span class="nam">db</span><span class="op">,</span> <span class="nam">p</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t287" href="#t287">287</a></span><span class="t">        <span class="key">if</span> <span class="nam">k</span> <span class="op">!=</span> <span class="nam">built</span><span class="op">.</span><span class="nam">context</span><span class="op">[</span><span class="str">&quot;installment&quot;</span><span class="op">]</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t288" href="#t288">288</a></span><span class="t">            <span class="key">raise</span> <span class="nam">ApiError</span><span class="op">(</span><span class="num">409</span><span class="op">,</span> <span class="str">&quot;CONFLICT&quot;</span><span class="op">,</span> <span class="str">&quot;TXN_4091&quot;</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis mis2 show_mis"><span class="n"><a id="t289" href="#t289">289</a></span><span class="t">                           <span class="str">&quot;Loan state changed during processing; retry.&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t288" href="#t288">288</a></span><span class="t">            <span class="key">raise</span> <span class="nam">retryable_conflict</span><span class="op">(</span><span class="str">&quot;Loan state changed during processing; retry.&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t289" href="#t289">289</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t290" href="#t290">290</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t291" href="#t291">291</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t292" href="#t292">292</a></span><span class="t"><span class="nam">register</span><span class="op">(</span><span class="nam">LoanDisbursementHandler</span><span class="op">(</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t293" href="#t293">293</a></span><span class="t"><span class="nam">register</span><span class="op">(</span><span class="nam">LoanEMIHandler</span><span class="op">(</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t291" href="#t291">291</a></span><span class="t"><span class="nam">register</span><span class="op">(</span><span class="nam">LoanDisbursementHandler</span><span class="op">(</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t292" href="#t292">292</a></span><span class="t"><span class="nam">register</span><span class="op">(</span><span class="nam">LoanEMIHandler</span><span class="op">(</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
 </main>
 <footer>
     <div class="content">
@@ -382,7 +381,7 @@
             <a class="nav" href="z_61b5a769b89a2669_merchant_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-05 19:07 +0000
+            created at 2026-12-11 10:56 +0000
         </p>
     </div>
 </footer>

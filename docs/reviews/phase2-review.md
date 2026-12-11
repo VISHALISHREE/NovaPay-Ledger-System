@@ -1,5 +1,7 @@
 # Phase 2 review (Days 6-10, PDF pp.50-53)
 
+> **Update 2026-12-11:** the test and coverage figures quoted below (387 passed, 6 skipped, 96%) are **historical** (the P0 release stage, 2026-12-05). The project has since gained Stages 4-8 (job scheduler, FX report job, crash recovery, request-hash migration 026, Parquet cold export). Current evidence: last verified full Docker suite at `c9f9888` = 780 passed, 8 skipped, 0 failed; freshly measured coverage in `docs/coverage/README.md`. Statements below that the scheduler, Parquet or crash-recovery proof are missing describe the state at the time of writing and are superseded by `docs/reviews/final-review.md` section 5.
+
 Retrospective review written against the repository as it stands. Implemented behaviour, measurements and open gaps are
 separated. All figures are from files in this repository; the coverage and test counts come from the Docker run exported to
 `docs/coverage/` (387 passed, 6 skipped, 96% line coverage; command in `docs/coverage/README.md`).
@@ -61,5 +63,5 @@ root path. Authorization policy per endpoint: `docs/security.md` and `docs/api/e
 | 14 downtime migration | online DDL rules | incident-014 | live proof for one migration only |
 
 ## 5. Known issues going into Phase 3
-Native partitioning of the live ledger is not done (ADR-003, deliberate); no scheduler; no rate limiting; no CI or pre-commit; PDF
+Native partitioning of the live ledger is not done (ADR-003, deliberate); *(historical: the opt-in scheduler with EOD, hash-verification and report-only FX jobs was added in Stages 4-6)* revaluation posting not scheduled; no rate limiting; no CI or pre-commit; PDF
 transaction-lifecycle states and entry-level status are absent; UUIDs are v4. See `docs/submission-notes.md`.

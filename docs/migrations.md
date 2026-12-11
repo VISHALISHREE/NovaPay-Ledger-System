@@ -1,5 +1,7 @@
 # Migration guide
 
+**Status (2026-12-11):** 26 migration files (`001`...`026`). `novapay_test` has all 26 applied; the main `novapay` database is at `020_index_account_statement_order.sql` - migrations 021-026 are pending there and are applied only when the project owner runs `migrate.py up` (or `docker compose up`, whose `migrate` service does the same). They are additive and none touches ledger rows, hashes or chain positions.
+
 Runner: `scripts/migrate.py` (stdlib + psycopg). Files in `migrations/` run in filename order.
 Each applied file is recorded in `schema_migrations(filename, checksum)`; editing an applied
 file is refused (`CHECKSUM_MISMATCH`), so **history is never rewritten - fix forward with a new file**.
@@ -49,6 +51,12 @@ python scripts/migrate.py rollback-info <prefix>   # print the documented rollba
 | 018 | gapless_chain_position | identity `ALWAYS`->`BY DEFAULT`; gap acknowledgement table | header (restart sequence first) |
 | 019 | journal_status_check_parity | `journal_transactions_status_check` (NOT VALID then VALIDATE, one transaction - a short lock, **not** online) | `DROP CONSTRAINT` |
 | 020 | index_account_statement_order | `CREATE INDEX CONCURRENTLY` covering index for statements (online; measured in `docs/performance.md`) | `DROP INDEX CONCURRENTLY idx_ledger_account_effective_chain` |
+| 021 | ledger_entries_with_status_view | read-only view `ledger_entries_with_status` adding a derived entry `status` (REVERSED / POSTED); no data change | `DROP VIEW ledger_entries_with_status` (safe) |
+| 022 | idempotency_failure_class | `idempotency_keys.failure_class` (REJECTED / FAILED), `failure_class_backfilled`, check constraints; evidence-only backfill | header: drop the two constraints and columns (bookkeeping only) |
+| 023 | idempotency_failure_retryable | `idempotency_keys.failure_retryable` + check; evidence-only backfill of TXN_4091 / TXN_5030 | header: drop constraint and column (bookkeeping only) |
+| 024 | create_job_runs | `job_runs` register, `UNIQUE(job_name, run_date)` duplicate-execution guard (scheduler, ADR-008 Decision 3) | `DROP TABLE job_runs` (operational bookkeeping only) |
+| 025 | job_run_events | append-only audit trail of operator retries (UPDATE/DELETE rejected by trigger) | header: `DROP TABLE job_run_events` + function (loses audit rows) |
+| 026 | journal_request_hash | `journal_transactions.request_hash` (nullable CHAR(64), `NOT VALID` format CHECK) + write-once `BEFORE UPDATE OF request_hash` trigger; crash recovery (ADR-008 Decision 4); historical rows stay NULL | header: drop trigger, constraint, column (loses recovery metadata only) |
 
 001-004 and 006 have no rollback text in their headers and cannot be edited (checksums); this table
 is their rollback documentation. In practice rollback of 001-004 means restoring a backup
@@ -59,7 +67,7 @@ is their rollback documentation. In practice rollback of 001-004 means restoring
 Migration 019 was corrected *after* being applied to `novapay_test` and to throwaway containers, but *before* it was
 ever committed or applied to `novapay`: its first draft claimed to be online (and carried a no-transaction marker that
 the runner ignored beyond line 10). Its stored checksum in `novapay_test.schema_migrations` was updated to the corrected
-file (one deliberate UPDATE of bookkeeping, not ledger data). Verified at release time: all 21 files are tracked in
+file (one deliberate UPDATE of bookkeeping, not ledger data). Verified at the time (historical, 21 files then existed; migrations 021-026 were added later and are applied to `novapay_test` only): all 21 files are tracked in
 both `novapay` and `novapay_test` with checksums equal to the files on disk and to each other; git shows no migration
 file with more than one commit (019 and 020 were each first committed in their final form).
 Also: `006_reversal_protection` is recorded as *baselined* in `novapay_test` (recorded, not executed) but executed in
@@ -78,7 +86,7 @@ conversion) are *not* online and must use expand/contract: add new -> dual write
 
 * Clean build: run `up` against an empty ephemeral container
   (`docker run --rm -d -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=... postgres:16`), then compare
-  schemas (columns, indexes, triggers, constraints) with the long-lived database. Stage 8 result:
+  schemas (columns, indexes, triggers, constraints) with the long-lived database. Stage 8 result (historical):
   19 migrations applied in order; second `up` applies nothing; schema identical (1363 objects) after 019.
 * Existing databases: `status` then `up`; never `down -v`, never drop a database.
 * `backend/tests/test_migrations_stage8.py`: static checks (ordering, rollback notes, no destructive ledger DDL, checksums) always run; the clean-build test runs when the docker CLI is present.

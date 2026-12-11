@@ -1,7 +1,7 @@
 # Final review: retrospective and self-assessment
 
-Written at the end of the P0 documentation remediation. It is a candid assessment, not a score claim: no rubric points are
-asserted. Test and coverage figures are in `docs/coverage/README.md`; compliance gaps are in `docs/submission-notes.md` (sections C and D).
+Originally written at the end of the P0 documentation remediation and **updated 2026-12-11 for the final submission (code at commit `c9f9888`, Stages 1-8 complete)**. It is a candid assessment, not a score claim: no rubric points are
+asserted. Where text below describes the earlier state it is marked *historical*. Test and coverage figures are in `docs/coverage/README.md`; compliance gaps are in `docs/submission-notes.md` (sections C and D).
 
 ## 1. What went well
 * **Ledger invariants are enforced by the database, not only by code:** immutability triggers, `NUMERIC(19,4)`, unique idempotency and
@@ -29,7 +29,7 @@ asserted. Test and coverage figures are in `docs/coverage/README.md`; compliance
 ## 3. What I would do differently
 1. Start from the PDF's deliverable list and keep a living checklist from Day 1 instead of auditing at the end.
 2. Decide the partitioning question before building the hash chain, e.g. a per-partition chain or a design in which uniqueness is enforced elsewhere.
-3. Write a test for every constraint claimed in documentation (the hot-ledger UPDATE/DELETE trigger and the `created_by` rejection have none today).
+3. Write a test for every constraint claimed in documentation (*historical:* the hot-ledger UPDATE/DELETE trigger and the `created_by` rejection had no test at the P0 stage; both are now covered by `test_ledger_immutability_p1.py` and `test_created_by_p1.py`).
 4. Add CI, a linter and pre-commit hooks and use Conventional Commits from the first commit.
 5. Make every PDF scenario an explicit in-scope/out-of-scope decision (settlement run, LRS/TCS, lifecycle states, scheduler) at the start.
 6. Use all 20 transaction types in the randomised stress test with a uniform mix, and assert an exact trial balance rather than loose counts.
@@ -39,15 +39,21 @@ asserted. Test and coverage figures are in `docs/coverage/README.md`; compliance
 |---|---|
 | Schema design | Strong constraints and indexes, documented (`docs/schema/`); not partitioned; UUID v4; no entry-level status |
 | Accounting correctness | Balanced per-currency journals, trial balance and balance sheet verified after stress runs; wallets modelled as ASSET (ADR-006); 20 types plus 3 internal handlers, but fewer than 3 tests per type on average |
-| Immutability | Triggers + hash chain + tamper tests on copies; hot-table UPDATE/DELETE not directly tested |
-| Multi-currency | Snapshots, staleness rejection, Decimal arithmetic, revaluation handler; no scheduler, no per-currency minor units, no LRS/TCS |
+| Immutability | Triggers + hash chain + tamper tests on copies; hot-table UPDATE/DELETE now directly tested (`test_ledger_immutability_p1.py`); write-once `request_hash` trigger (026) |
+| Multi-currency | Snapshots, staleness rejection, Decimal arithmetic, revaluation handler, report-only nightly FX exposure job (opt-in); revaluation posting is not scheduled; no per-currency minor units, no LRS/TCS |
 | Concurrency and safety | 50-withdrawal and 20-P2P tests, no deadlocks observed; throughput limited by design |
 | Reversal and refund | Full and partial, three fee policies, derived cap, race tests; no separate reversals table/report |
 | Reporting suite | Trial balance, P&L, balance sheet, statements, CSV, currency exposure, snapshots; no settlement or external reconciliation reports |
-| Code quality and tests | Coverage and counts in `docs/coverage/README.md`; no CI or lint; non-Conventional commit history |
-| Documentation | README, 7 ADRs, 9 incident documents, API/OpenAPI, schema diagram, reviews, Part C analysis (this remediation); some documents are retrospective |
+| Code quality and tests | Coverage and counts in `docs/coverage/README.md` (freshly measured); real process-kill crash-recovery tests; no CI or lint; roughly half of the commit history is non-Conventional |
+| Documentation | README (overview, architecture, workflow, concurrency model, API overview, Docker, migrations, testing, limitations), 8 ADRs, 9 incident documents, API/OpenAPI, schema diagram through migration 026, reviews, Part C analysis, crash-recovery evidence, consolidated submission PDFs; some documents are retrospective |
 | Incident response | All 7 cards have design responses and post-mortems; residual gaps listed in each |
 
-## 5. Verdict
-The ledger core is implemented and tested. The project is **not** a full match for the PDF: see the deviations (native partitioning, Parquet, UUID v7,
-entry status, lifecycle states, repository layout) and the not-implemented list. P1 and P2 of the remediation plan address the remaining code and process gaps.
+## 5. What changed after this review was first written
+* **Stage 4-5:** `failure_class`/`failure_retryable` (migrations 022-023), the derived entry-status view (021), `job_runs` and the opt-in scheduler with EOD trial balance and nightly hash-chain verification jobs (024), operator-retry audit trail (025).
+* **Stage 6:** report-only FX exposure / unrealised-result job (`fx_revaluation_report`, 23:30 UTC). Accounting revaluation posting is deliberately **not** scheduled.
+* **Stage 7:** real process-kill crash-recovery tests at four lifecycle points (`docs/crash-recovery-evidence.md`), a fix for retries rejected by one-shot guards after a post-commit crash, the canonical request hash persisted on journals (026) with hash-first recovery, and two defects found in review and fixed (legacy NULL-hash recovery no longer poisons the idempotency key; adoption verifies owner and transaction type; `:` rejected in client keys).
+* **Stage 8:** optional Parquet cold export / verify / restore alongside CSV (same content digest; optional `pyarrow`; local files, no object store).
+* Last verified full Docker suite at `c9f9888`: **780 passed, 8 skipped, 0 failed**; hash chain verified (507,300 entries in the test database, 0 failed). Fresh coverage run on 2026-12-11 (started 09:57Z): 780 passed, 8 skipped, 0 failed, **97% line coverage** (3,743 statements, 125 missed) - `docs/coverage/README.md`.
+
+## 6. Verdict
+The ledger core is implemented, tested and crash-recovery hardened. The project is **still not** a full match for the PDF. Remaining deviations and gaps (all documented, none hidden): native partitioning of the hot ledger (ADR-003), UUID v7, no entry-level status column (derived view), lifecycle `INITIATED` not persisted, repository layout differs from the mandatory tree, no S3 object store, Reversal Summary report and external reconciliation, rate limiting (gateway), graceful degradation features, anomaly heuristics beyond large-round-amount, FX revaluation posting not scheduled, jobs opt-in, Speed Demon performance target not met, no CI/lint, identity normalisation (ADR-008 decision 5) open. Migrations 021-026 are applied to `novapay_test` only; the main database is at 020.

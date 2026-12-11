@@ -1,45 +1,197 @@
 # NovaPay Ledger System
 
-A double-entry accounting ledger: immutable, SHA-256 hash-chained entries, 20 transaction types, FX,
-refunds/reversals, audit verification, reporting, archival. **Educational project - not certified for
-real funds.** See `docs/security.md` ("Known limits") before any real deployment.
+A double-entry accounting ledger for a payments platform: immutable, SHA-256 hash-chained ledger entries,
+20 specified transaction types (plus grant, reversal and FX revaluation), multi-currency FX, refunds and
+reversals, audit verification, financial reporting, tiered archival (warm partitions, cold CSV/Parquet) and
+scheduled operational jobs.
 
-Stack: Python 3.12, FastAPI, SQLAlchemy 2, PostgreSQL 16, Docker Compose, pytest.
+**Educational project - not certified for real funds.** Read [Security limitations and known deviations](#10-security-limitations-and-known-deviations)
+and `docs/security.md` before any real deployment.
 
-## Quick start (Docker)
+Specification: `493556C_Ledger_System_Double_Entry_Accounting.pdf` (project code **493556C**).
+
+## Contents
+1. [Project overview and objectives](#1-project-overview-and-objectives)
+2. [System architecture](#2-system-architecture)
+3. [Double-entry accounting workflow](#3-double-entry-accounting-workflow)
+4. [Concurrency model](#4-concurrency-model)
+5. [API overview](#5-api-overview)
+6. [Technology stack](#6-technology-stack)
+7. [Docker setup and configuration](#7-docker-setup-and-configuration)
+8. [Database migrations](#8-database-migrations)
+9. [Testing and coverage](#9-testing-and-coverage)
+10. [Security limitations and known deviations](#10-security-limitations-and-known-deviations)
+11. [Operations and further documentation](#11-operations-and-further-documentation)
+
+## 1. Project overview and objectives
+NovaPay moves money between customer wallets, merchants and system accounts. Every movement is recorded as a
+balanced journal of ledger entries; balances, statements and reports are *derived* from the ledger and are never
+stored as mutable state.
+
+Objectives (from the specification):
+* **Correctness** - every journal balances (debits = credits per currency); money is `Decimal`/`NUMERIC(19,4)`, never float.
+* **Immutability and tamper evidence** - entries can never be updated or deleted (database triggers) and form a global SHA-256 hash chain that can be verified end to end.
+* **Concurrency safety** - no double spend, no deadlocks, no gaps in the chain position under parallel load.
+* **Idempotency and recoverability** - retried requests never post twice; a crash between commit and response is recovered safely.
+* **Auditability** - audit verification, anomaly checks, trial balance, reconciliation, period snapshots.
+* **Operability** - forward-only checksummed migrations, partition/archive tooling, backups, scheduled jobs, incident post-mortems.
+
+Status of every requirement and deliberate deviation: `docs/compliance-tracker.md`, `docs/submission-notes.md`,
+`docs/reviews/final-review.md`.
+
+## 2. System architecture
+PostgreSQL 16 is the system of record. A FastAPI service exposes `/api/v1`. Everything financial derives from one
+append-only table, `ledger_entries`.
+
+```
+client / gateway -> [AuthMiddleware: header | jwt] -> routes -> executor -> handler.build()
+                                                         |                     |
+                                             idempotency (ADR-005)      balanced entries
+                                                         v
+                         ledger_service.post_transaction   (one DB transaction)
+                           1 lock accounts (sorted ids + handler extra lock ids)
+                           2 lock ledger_chain_state row (FOR UPDATE)   <- single serialisation point
+                           3 insert journal + entries; position = last_position + 1; hash = SHA-256(prev, data)
+                           4 handler.finalize (derived rows)            5 commit
+```
+
+| Layer | Location |
+|---|---|
+| HTTP routes, auth, middleware | `backend/app/routes/`, `backend/app/auth.py` |
+| Transaction handlers (23: 20 specified + grant, reversal, FX revaluation) | `backend/app/services/transactions/` |
+| Posting, hash chain, idempotent executor and crash recovery | `ledger_service.py`, `transaction_executor.py` |
+| Audit, anomaly checks (14), trial balance, reports, snapshots | `audit_service.py`, `anomaly_service.py`, `trial_balance_service.py`, `report_service.py`, `snapshot_service.py` |
+| FX rates, exposure, report-only revaluation job | `fx_service.py`, `fx_revaluation_report.py` |
+| Archival: warm partitions, cold CSV / optional Parquet export, verify, restore | `archive_service.py`, `scripts/archive_partition.py`, `scripts/manage_partitions.py` |
+| Scheduler (opt-in jobs, duplicate-guarded, operator retry audit) | `scheduled_jobs.py`, `scripts/scheduler.py` |
+| Migrations and seeds | `migrations/` (26 files), `seeds/`, `scripts/migrate.py` |
+
+**Data tiers:** hot `ledger_entries` (authority) -> verified monthly-partitioned copy `ledger_entries_archive` ->
+cold exports (gzip CSV, optional Parquet). See `docs/architecture/overview.md`, `docs/archival.md`, ADR-003.
+Architecture decisions: `docs/architecture/ADR-001` ... `ADR-008`. Schema: `docs/schema/schema.md` and `schema.mmd` (through migration 026).
+
+## 3. Double-entry accounting workflow
+1. A client calls `POST /api/v1/transactions` with a transaction type, amount, currency, accounts and an optional `X-Idempotency-Key`.
+2. The executor registers the idempotency key (separate bookkeeping session) and asks the type's handler to **build** a balanced set of entries (debits = credits, per currency).
+3. `post_transaction` locks the accounts and the chain row, validates business rules (sufficient funds, limits, status), inserts the journal and its entries with the next chain position and hash, runs the handler's derived-row step and commits atomically.
+4. The journal is `POSTED`; the idempotency record is completed. A replay with the same key and body returns the original result (`Idempotent-Replayed: true`); a different body returns 409.
+5. Corrections are **new** journals: `POST /transactions/{id}/reversal` posts offsetting entries (at most one reversal per original, enforced by a unique partial index); refunds and chargebacks follow their own guards. Nothing is ever edited.
+6. Reports are views over the ledger: trial balance (must net to zero per currency), income statement, balance sheet, account statements/balances, point-in-time snapshots with verification.
+7. `GET /audit/verify` recomputes the whole hash chain; `GET /audit/anomalies` runs the 14 integrity checks.
+
+Wallet model, fee recognition and the unrealised-FX account are recorded in ADR-006 and ADR-007; transaction status/lifecycle in ADR-008.
+
+## 4. Concurrency model
+Documented and benchmarked in `docs/architecture/ADR-002-concurrency-strategy.md` and `docs/performance.md`.
+
+| Mechanism | Purpose |
+|---|---|
+| **Pessimistic row locking** - `SELECT ... ORDER BY id FOR UPDATE` on every touched account, ascending ids (`account_service.lock_accounts`) | Serialises writers to the same account: no double spend, no lost update; the fixed order prevents deadlocks |
+| **Chain-state locking** - the `ledger_chain_state` row is locked `FOR UPDATE` after the accounts; position = `last_position + 1` (migration 018) | The single serialisation point that keeps the hash chain total-ordered and gapless |
+| **Idempotency row lock** - `idempotency_keys` unique row inserted/locked per (user, key) | Concurrent duplicates wait on the first request instead of double posting |
+| **Advisory transaction locks** (`pg_advisory_xact_lock`) | Business keys that are not account rows: bill reference, promo code, chargeback original, archive month |
+| **Unique constraints as backstop** | `UNIQUE(idempotency_key)`, `UNIQUE(chain_position)`, one posted reversal per original |
+| **Admission gate** (`NOVAPAY_MAX_CONCURRENT_TRANSACTIONS`, default 20) | Prevents connection-pool exhaustion (each request uses two connections) |
+
+Lock order is fixed: **accounts (sorted) -> chain row**. Derived tables carry no foreign key to `financial_accounts` (migration 017) because FK checks took
+`FOR KEY SHARE` locks that deadlocked with posting. Measured: 50 concurrent withdrawals against a wallet funded for 20 -> exactly 20 succeed, 0 deadlocks.
+Throughput is bounded (~20-25 postings/s on the development machine) because every posting serialises on the chain row; the specification's "Speed Demon" target (p99 < 100 ms) is **not met**.
+
+## 5. API overview
+Base path `/api/v1`. Machine-readable contract: `docs/api/openapi.yaml` (OpenAPI 3.0.3, 26 `/api/v1` paths plus `/`); live docs at `/docs` in development.
+Per-endpoint authorisation policy: `docs/api/endpoint-inventory.md`.
+
+| Group | Endpoints |
+|---|---|
+| Health | `GET /health`, `GET /health/database`, `GET /` |
+| Transactions | `POST /transactions`, `GET /transactions/{journal_id}`, `POST /transactions/{journal_id}/reversal`, `GET /transaction-types` |
+| Accounts | `GET /accounts/{id}/balance`, `/statement`, `/statement.csv`, `/balance-history` |
+| Trial balance | `GET /trial-balance`, `/trial-balance/reconciliation`, `/trial-balance/reconciliation/runs` |
+| Reports | `GET /reports/income-statement`, `/balance-sheet`, `/account-balances`, `/snapshots`, `/snapshots/{id}`, `/snapshots/{id}/verify`, `/currency-exposure` |
+| FX | `GET /fx/rates`, `/fx/rates/current`, `/fx/rates/{snapshot_id}`, `/fx/conversions/{journal_id}` |
+| Audit (admin) | `GET /audit/verify`, `GET /audit/anomalies` |
+
+Posting requests accept `X-Idempotency-Key` (`:` is not allowed in client keys) and identify the caller with `X-User-Id` (header mode) or a bearer JWT (jwt mode). Errors use stable codes (`TXN_xxxx`).
+
+## 6. Technology stack
+Python 3.12 - FastAPI - SQLAlchemy 2 (psycopg 3) - PostgreSQL 16 - Docker / Docker Compose - pytest, pytest-cov - optional `pyarrow` (Parquet cold export, `backend/requirements-parquet.txt`, installed in the Docker image). Rationale: ADR-001.
+
+## 7. Docker setup and configuration
+Services in `docker-compose.yml`:
+
+| Service | Purpose |
+|---|---|
+| `db` | PostgreSQL 16, published on `127.0.0.1:${DB_HOST_PORT:-5434}`, volume `postgres_data`, 256 MB shm |
+| `migrate` | one-shot `python scripts/migrate.py up --seed`; the API starts only after it succeeds |
+| `api` | FastAPI on `${API_BIND:-127.0.0.1}:${API_HOST_PORT:-8000}`, non-root, healthcheck |
+| `scheduler` (profile `scheduler`) | opt-in job runner; nothing is scheduled unless `NOVAPAY_SCHEDULER_JOBS` names a job |
+| `tests` (profile `test`) | runs migrations then pytest with coverage against the separate `novapay_test` database |
+
 ```bash
-cp .env.example .env            # set POSTGRES_PASSWORD to a long random value (never commit .env)
-docker compose up --build -d    # db -> migrations + seeds -> api
+cp .env.example .env              # set POSTGRES_PASSWORD to a long random value (never commit .env)
+docker compose up --build -d      # db -> migrate (migrations + seeds) -> api
 curl http://127.0.0.1:8000/api/v1/health
 ```
-API docs (development only): http://127.0.0.1:8000/docs . The database is published on 127.0.0.1:5434
-(`DB_HOST_PORT` to change). **Never run `docker compose down -v`** - it deletes the ledger volume.
+**Never run `docker compose down -v`** - it deletes the ledger volume. **Caution:** `docker compose up` runs the `migrate` service against the main `novapay`
+database and applies every pending migration; apply upgrades to an existing database deliberately (`docs/deployment.md`).
 
-## Tests
+Key environment variables (full list in `.env.example` and `docs/security.md`): `POSTGRES_PASSWORD`, `NOVAPAY_ENV`, `NOVAPAY_AUTH_MODE` (`header`|`jwt`), `NOVAPAY_JWT_SECRET/ISSUER/AUDIENCE`,
+`NOVAPAY_TRUST_GATEWAY_HEADERS`, `NOVAPAY_CORS_ORIGINS`, `NOVAPAY_ENABLE_DOCS`, `NOVAPAY_MAX_CONCURRENT_TRANSACTIONS`, `NOVAPAY_SCHEDULER_JOBS`, `NOVAPAY_SCHEDULER_POLL_SECONDS`, `NOVAPAY_SCHEDULE_<JOB>_AT`.
+
+Scheduled jobs (UTC, opt-in): `eod_trial_balance` 23:55, `hash_chain_verification` 02:00, `fx_revaluation_report` 23:30 (**report-only**; no automatic FX posting).
+`docker compose --profile scheduler up -d scheduler` after setting `NOVAPAY_SCHEDULER_JOBS`. See `docs/deployment.md`.
+
+## 8. Database migrations
+Forward-only, ordered, checksummed SQL files in `migrations/` (26 files: `001` ... `026`); applied versions and checksums are recorded in `schema_migrations`.
 ```bash
-docker compose --profile test run --rm --no-deps --build tests     # full suite with coverage
+python scripts/migrate.py status          # applied / pending / checksum drift
+python scripts/migrate.py up [--seed]     # apply pending migrations (and idempotent seeds)
 ```
-Host run (PowerShell): `$env:DATABASE_URL="postgresql+psycopg://novapay:<password>@127.0.0.1:5434/novapay_test"`
-then `cd backend; python -m pytest tests -q`. Tests use `novapay_test`; the main `novapay` database is separate.
-Stress tests (`tests/test_stress_stage8.py`) are part of the suite; set `NOVAPAY_STRESS_REPORT=<file>` to
-capture timings as JSON lines.
+Inventory with purpose and rollback notes: `docs/migrations.md`; strategy: ADR-004. Migrations 021-026 add the status view, idempotency failure class/retryability,
+`job_runs`, `job_run_events` and `journal_transactions.request_hash` (write-once trigger). Never edit an applied migration; add a new one.
 
-## Operations
+## 9. Testing and coverage
+```bash
+export COMPOSE_BAKE=false                                   # only if Docker Bake is unavailable
+docker compose --profile test build tests
+docker compose --profile test run --no-deps --rm tests      # migrations + full suite + coverage against novapay_test
+```
+Host run (PowerShell): set `DATABASE_URL=postgresql+psycopg://novapay:<password>@127.0.0.1:5434/novapay_test`, then `cd backend; python -m pytest tests -q`
+(pyarrow-dependent Parquet tests need the Docker image; a handful of tests that need the docker CLI, git or the compose file are skipped on the host).
+Tests never touch the main `novapay` database. Stress/load tests are part of the suite; set `NOVAPAY_STRESS_REPORT=<file>` to capture timings.
+
+Measured results, command, timestamp, skipped tests and scope of the coverage report: `docs/coverage/README.md` (HTML report `docs/coverage/html/index.html`, data `docs/coverage/coverage.json`).
+Real process-kill crash-recovery evidence: `docs/crash-recovery-evidence.md`.
+
+## 10. Security limitations and known deviations
+Read in full: `docs/security.md` ("Known limits"), `docs/submission-notes.md`, `docs/reviews/final-review.md`, `docs/compliance-tracker.md`.
+
+Security limitations
+* Default auth mode `header` **trusts the caller-supplied `X-User-Id`**; use it only behind an authenticating gateway or locally. `jwt` mode (HS256 only; no JWKS/RS256, login, refresh or revocation) needs an external identity provider; TLS termination and rate limiting (429) are the gateway's job and are not implemented here.
+* No encryption at rest, no secrets manager; credentials come from `.env` (never committed). Identity normalisation (ADR-008 decision 5) is open.
+
+Known deviations / not implemented (honest list)
+* Live `ledger_entries` is not partitioned (ADR-003 explains; archive copy is partitioned). No S3 object store (cold files are local). UUID v4, not v7. No entry-level status column (derived view); lifecycle `INITIATED` not persisted.
+* Reversal Summary report and external-statement reconciliation are not implemented. Graceful degradation features (cached FX rate fallback, dead-letter queue, quarantine, read-only mode) are not implemented; the circuit breaker covers FX only.
+* Anomaly detection implements the large-round-amount heuristic only (after-hours / unusual-account not implemented). FX revaluation posting is not scheduled (report-only job). Scheduled jobs are opt-in.
+* Performance: "Speed Demon" target (p99 < 100 ms at 100 users) not met (measured p99 about 1.2 s at 8 workers). Load tests are stdlib/pytest based, not k6/Artillery/Locust. Column-add-under-load was not demonstrated (index migration 020 was).
+* Repository layout differs from the specification's mandatory tree; there is no CI, linter or pre-commit configuration; Part A/C deliberate-error lists could not be fully verified against the specification.
+* One historical chain-position gap (26226-26227) is acknowledged append-only with a proven hash link; it is never rewritten.
+
+## 11. Operations and further documentation
 | Task | Command / doc |
 |---|---|
 | Migrate | `python scripts/migrate.py status \| up [--seed]` - `docs/migrations.md` |
 | Verify hash chain (read-only) | `python scripts/verify_hashes.py` (exit 0 ok, 1 failed, 2 error) |
-| Partitions / archive / cold export / restore | `docs/archival.md` |
+| Partitions / archive / cold export (CSV, Parquet) / restore | `docs/archival.md` |
 | Backup and recovery | `docs/backup-recovery.md` |
 | Rotate the database password | `python scripts/rotate_db_password.py` - `docs/credential-rotation.md` |
-| Endpoint authorisation policy | `docs/api/endpoint-inventory.md` |
 | Deploy / upgrade / schedule jobs | `docs/deployment.md` |
 | Security model and limits | `docs/security.md` |
-| Incidents | `docs/incident-responses/` |
-| Performance evidence | `docs/performance.md` |
-| Architecture decisions | `docs/architecture/` (ADR-003 retention, 005 idempotency, 006 wallets, 007 FX) |
+| Incidents and post-mortems | `docs/incident-responses/` |
+| Performance evidence | `docs/performance.md`, `docs/benchmarks/` |
 | Reporting / audit APIs | `docs/reporting.md`, `docs/api/audit-api.md` |
+| Submission package | `docs/submission/` (consolidated PDFs), `docs/submission-notes.md` |
 
-## Rules this codebase enforces
-Immutable ledger (DB triggers), no hash rewriting, Decimal for all money, forward-only migrations with
+Rules this codebase enforces: immutable ledger (DB triggers), no hash rewriting, Decimal for all money, forward-only migrations with
 checksums, idempotent requests, separate production and test databases, no credentials in committed files.

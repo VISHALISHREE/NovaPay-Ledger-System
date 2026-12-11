@@ -1,5 +1,7 @@
 # P1 Step 2 compliance tracker
 
+**Status as of 2026-12-11, code at commit `c9f9888` (Stage 8) plus the final documentation commit:** every row below reflects the implementation at that commit. Last verified full Docker suite at `c9f9888`: 780 passed, 8 skipped, 0 failed ; the fresh coverage run (2026-12-11) reproduced it: 780 passed, 8 skipped, 0 failed, line coverage 97% (`docs/coverage/README.md`).
+
 Scope: the five Step 2 areas only. A row is "Done" only when the evidence column names a test that ran and passed in the
 Docker suite. The earlier full-requirement audit is not reproduced here. Source of truth for design: ADR-008.
 
@@ -21,4 +23,6 @@ Docker suite. The earlier full-requirement audit is not reproduced here. Source 
 | 13 | Identity normalised at the authentication boundary | Open | Designed (ADR-008 Decision 5), not implemented |
 | 14 | OpenAPI journal/error schemas | Done | `openapi.yaml` validated 3.0.3; hand-added, see `openapi-notes.md` |
 
-Databases: migrations 021-024 are applied to `novapay_test` only. The main `novapay` database has not received them.
+Databases: migrations 021-026 are applied to `novapay_test` only. The main `novapay` database is still at migration 020 (0 `ledger_entries` rows, 0 `archive_cold_exports`) and has not received them; applying them is a deliberate owner action (`docs/migrations.md`).
+
+Still open / not implemented outside this tracker's five areas (see `docs/submission-notes.md` section C/D and `docs/reviews/final-review.md`): A6.3 Reversal Summary report, external reconciliation, A10.1 rate limiting (gateway responsibility), A10.5 graceful-degradation set (cached FX rate fallback, dead-letter queue, quarantine, read-only mode), anomaly heuristics other than large-round-amount, UUID v7, native partitioning of the hot ledger, S3 object store.

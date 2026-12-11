@@ -1,5 +1,7 @@
 # NovaPay Ledger System - final release verification report
 
+> **Historical document (2026-12-05/06).** All test counts and coverage figures in this report (351 passed / 387 passed, 96%) are results *of that date* and are kept unchanged as evidence. They are **not** the current numbers. Current status (2026-12-11, code at `c9f9888` plus the documentation commit): last verified full Docker suite 780 passed, 8 skipped, 0 failed; freshly measured coverage in `docs/coverage/README.md`; migrations 026 files (021-026 applied to `novapay_test` only, main `novapay` at 020). Later stages (scheduler, FX report job, real crash-recovery tests, Parquet export) are described in `docs/submission-notes.md` section H and `docs/reviews/final-review.md` section 5.
+
 > ## Addendum 2026-12-05/06: release blockers K1 and K2 remediated
 > | Blocker | Result | Evidence |
 > |---|---|---|
