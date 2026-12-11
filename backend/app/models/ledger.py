@@ -54,6 +54,10 @@ class JournalTransaction(Base):
 
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
+    # Migration 026: sha256 of endpoint + complete original request body. Write-once
+    # (DB trigger); NULL for journals posted before the migration (never backfilled).
+    request_hash: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
+
     status: Mapped[str] = mapped_column(
         String(20),
         nullable=False,

@@ -14,7 +14,7 @@
 ## Hand-added response schemas (P1 Step 2 Stage 4)
 `openapi.yaml` is **no longer a purely mechanical conversion**. FastAPI emits `schema: {}` for the transaction endpoints (the handlers return plain dicts), so
 `ErrorResponse`, `JournalEntry` and `JournalResponse` were written by hand from `transaction_executor.render_journal` and `errors.error_body`, and attached to
-`POST /transactions`, `POST /transactions/{journal_id}/reversal` (201, 200 replay, error statuses) and `GET /transactions/{journal_id}`. The 422 on those operations now
+`POST /transactions`, `POST /transactions/{journal_id}/reversal` (201, 200 replay, error statuses; a 200 replay is also what a retry receives when the original request committed but the server died before recording it, see ADR-008 Decision 4) and `GET /transactions/{journal_id}`. The 422 on those operations now
 points at `ErrorResponse` because that is what the application's handlers return (FastAPI's `HTTPValidationError` is not). `openapi.generated-3.1.json` is unchanged and
 therefore differs from `openapi.yaml` on exactly these points. Evidence: the file validates with `openapi-spec-validator` 0.9.0 (OpenAPI 3.0.3), all `$ref`s resolve,
 and a one-off check against real POST, replay, GET, reversal and error responses on `novapay_test` found every returned field declared and every required field present

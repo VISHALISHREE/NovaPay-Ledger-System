@@ -32,24 +32,38 @@ The ledger key `<user>:<key>:g<generation>` is globally unique and is the backst
 |---|---|---|---|---|---|
 | after PROCESSING insert | nothing (row was uncommitted) | none | 0 / 0 | 1000, 0 | 201, posts once; replay 200 |
 | before COMMIT (entries written and chained) | nothing; chain head unchanged | none | 0 / 0 | 1000, 0 | 201, posts once; positions contiguous (head +2) |
-| after journal COMMIT | journal POSTED, 2 entries | none (lost with the process) | 1 / 2 | 900, 100 | 201 returning the **existing** journal; entries total unchanged (120 before and after); key becomes COMPLETED; next replay 200 |
+| after journal COMMIT | journal POSTED, 2 entries | none (lost with the process) | 1 / 2 | 900, 100 | **200 + `Idempotent-Replayed`** returning the **existing** journal (identified by its stored request hash; not a new posting); entries total unchanged; key becomes COMPLETED; next replay 200 |
 | after bookkeeping COMMIT | journal and COMPLETED key | COMPLETED | 1 / 2 | 900, 100 | 200 replayed with the stored response; nothing new posted |
 
 In every row: debits equal credits per currency (100.0000 / 100.0000), and the whole-ledger hash verification of the
 disposable database is `VERIFIED` with 0 failed checks before, during, after the kill and after the retry.
 
-## Defect found by the kill test, and its fix
+## Defect found by the kill test, and its fix (superseded by the persisted request hash)
 For a transaction type with a one-shot guard (bill payment), killing the worker after the journal commit and retrying the
 same key returned **422 `BILL_ALREADY_PAID`** and stored the key as FAILED/REJECTED, although the payment had posted
 (balance 1000 to 750). Cause: `_execute` ran `handler.check_limits` before `post_transaction` could recognise its own journal, so
 the guard tripped over the request's own posting (the same applies to `ALREADY_BILLED`, `PROMO_ALREADY_USED`,
 `ALREADY_REVALUED`). **No money moved twice**; the client was told the wrong thing and the wrong state was stored.
 
-Fix (`transaction_executor._execute`): skip `check_limits` only when a journal already exists under **this request's own
-ledger key**. `post_transaction` still verifies the entries are identical and returns that journal. Tests after the fix:
-the retry returns 201 with the original journal and the key is COMPLETED; a **different key** for the same bill is still
-rejected (`BILL_ALREADY_PAID`, paid exactly once); a changed amount under the same key is `409 IDEMPOTENCY_CONFLICT` with nothing posted;
-a whole-balance transfer killed after commit is recognised on retry. No constraint was weakened.
+The first fix skipped `check_limits` for the request's own ledger key but still ran `handler.build` first and lost the request identity with the
+rolled-back key row. It is replaced by **migration 026**: `journal_transactions.request_hash` (write-once) is committed with the journal, and after
+ownership of the key is established the journal under the exact ledger key is looked up **before** anything is rebuilt:
+
+| Retry after a kill between the journal commit and the bookkeeping commit | Result |
+|---|---|
+| same key, same body | journal identified by hash, **no `build`/`check_limits` call** (the worker is run with `--forbid-build`), 200 + `Idempotent-Replayed`, key COMPLETED, no new entries, chain head unchanged |
+| same key, changed amount (or any changed field, even one that never reaches the ledger) | 409 `IDEMPOTENCY_CONFLICT`; journal, entries, balances and original hash unchanged; **no key row persisted**, so the original request still recovers afterwards |
+| FX conversion, rate moved after the commit | adopted at the original rate, no rebuild; a new key is a new conversion at the new rate |
+| bill payment, bill now paid by this very request | adopted; a **different key** for the same bill is still `422 BILL_ALREADY_PAID`; paid once |
+| legacy journal (NULL hash, emulated with `--legacy-null-hash`) | not adopted blindly: rebuilt, every entry verified, one-shot guards skipped for this key only, returned as a 200 replay; hash stays NULL; a changed request is 409 |
+| 4 identical + 2 changed concurrent retries | the 4 get 200 replay of the same journal, the 2 get 409; exactly 1 journal, 1 COMPLETED key |
+
+Integrity: an UPDATE that changes `request_hash` (value to other, to NULL, or NULL to value on a legacy journal) is rejected by the trigger; the
+ledger immutability triggers are enabled and still reject UPDATE/DELETE of entries. The migration is also exercised in a rolled-back scratch
+schema (idempotent, existing rows stay NULL, format check, write-once). Tests: `test_request_hash_recovery_p1.py`, `test_crash_recovery_p1.py`.
+Weaknesses of the first fix and their closure: W1 (build before bypass) and W5 (adoption reported as 201) by the hash-first order and the 200 replay;
+W2 (only P2P/bill tested) by handler-independent recovery plus the FX test; W3 (hash lost) by the persisted hash; W4 (key poisoned) by persisting no row on a mismatch.
+Limit: legacy journals (see ADR-008 Decision 4).
 
 ## Stale PROCESSING keys
 * **Can a committed stale PROCESSING row occur through this code? No.** Across all kill points no PROCESSING row was

@@ -41,8 +41,10 @@ gateway; keep the DB off public networks; keep `API_BIND` on loopback or a priva
 ### Crash recovery of in-flight transactions (P1 Step 2 Stage 7)
 If an API worker process dies mid-request, **just have the client retry with the same `X-Idempotency-Key`**; no operator step or cleanup job is needed.
 Measured with real process kills (`docs/crash-recovery-evidence.md`): a kill before the journal commit leaves nothing and the retry posts once; a kill
-after the journal commit but before the key is stored leaves the journal, and the retry returns that same journal (status 201) without posting
-again; a kill after both commits makes the retry return the stored response (200, `Idempotent-Replayed`). A duplicate arriving while the original
+after the journal commit but before the key is stored leaves the journal, and the retry (same key, same body) is recognised by the request hash stored on the journal
+(migration 026) **before** the request is rebuilt or re-validated and returns that same journal as a replay (200, `Idempotent-Replayed: true`) without posting
+again; the same key with a different body is `409 IDEMPOTENCY_CONFLICT` and leaves the key usable for the original request; journals posted before migration 026 have a NULL hash
+and take a conservative path (rebuilt and entry-verified, never backfilled; ADR-008 Decision 4). **Apply migration 026 before deploying the application version that writes `request_hash`.** a kill after both commits makes the retry return the stored response (200, `Idempotent-Replayed`). A duplicate arriving while the original
 is still running waits for it (it does not take over). The PROCESSING key is never committed, so there is no stale-PROCESSING cleanup job. To check for
 legacy/manual leftovers run `SELECT user_id, idempotency_key, updated_at FROM idempotency_keys WHERE status = 'PROCESSING' AND updated_at < now() - interval '15 minutes'`
 (or `transaction_executor.stale_processing_keys`); any row found is recovered by retrying that request. Keys expire after `NOVAPAY_IDEMPOTENCY_TTL_HOURS` (24): a reused

@@ -44,6 +44,10 @@ def main() -> int:
     ap.add_argument("--point", default="")
     ap.add_argument("--release-file", default="")
     ap.add_argument("--go-file", default="", help="wait until this file exists before starting (concurrent starts)")
+    ap.add_argument("--forbid-build", action="store_true",
+                    help="handler.build/check_limits must NOT run: they print BUILD_CALLED/CHECK_LIMITS_CALLED and raise")
+    ap.add_argument("--legacy-null-hash", action="store_true",
+                    help="post_transaction drops request_hash, emulating a journal posted before migration 026")
     a = ap.parse_args()
 
     from app.errors import ApiError
@@ -53,6 +57,33 @@ def main() -> int:
         print(f"REACHED {point}", flush=True)
         while not (a.release_file and Path(a.release_file).exists()):
             time.sleep(0.05)                    # killed by the parent while waiting (or released)
+
+    if a.legacy_null_hash:
+        real_legacy_post = te.post_transaction
+
+        def legacy_post(db, **kw):
+            kw.pop("request_hash", None)
+            return real_legacy_post(db, **kw)
+        te.post_transaction = legacy_post
+
+    if a.forbid_build:
+        real_get_handler = te.get_handler
+
+        class _Guard:
+            def __init__(self, h):
+                self._h = h
+
+            def __getattr__(self, name):
+                return getattr(self._h, name)
+
+            def build(self, *args, **kw):
+                print("BUILD_CALLED", flush=True)
+                raise RuntimeError("handler.build must not run on the recovery path")
+
+            def check_limits(self, *args, **kw):
+                print("CHECK_LIMITS_CALLED", flush=True)
+                raise RuntimeError("handler.check_limits must not run on the recovery path")
+        te.get_handler = lambda t: (lambda h: _Guard(h) if h else None)(real_get_handler(t))
 
     if a.point == "after_processing":
         real = te._acquire

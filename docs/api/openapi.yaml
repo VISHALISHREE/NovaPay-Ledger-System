@@ -97,7 +97,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/JournalResponse'
         '200':
-          description: "Replay: the stored response of an earlier request with the same key and body. It is a snapshot taken when the request first succeeded, so lifecycle_state may no longer be current; use GET for the live state."
+          description: "Replay: the response of an earlier request with the same key and body. Normally the stored snapshot taken when the request first succeeded (lifecycle_state may no longer be current; use GET for the live state). Also returned, with the journal as it is now, when the original request had committed but the server died before storing its response (crash recovery): nothing is posted again and the response is a replay, not a new 201."
           headers:
             Idempotent-Replayed:
               description: "Present and `true` when the stored response of an earlier identical request is returned."

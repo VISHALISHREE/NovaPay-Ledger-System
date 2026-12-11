@@ -173,18 +173,49 @@ request's bookkeeping transaction, which stays open until the row is COMPLETED/F
 killed at any lifecycle point (after the INSERT, before the journal COMMIT, after the journal COMMIT, after the bookkeeping COMMIT)
 leaves no PROCESSING row: PostgreSQL rolls the dead connection back and a duplicate that was blocked on the unique index becomes the
 owner. The only durable state that can exist without a bookkeeping row is a committed journal (kill between the journal and
-bookkeeping commits); the globally unique ledger key `<user>:<key>:g<n>` prevents a second posting and a retry adopts that journal.
+bookkeeping commits); the globally unique ledger key `<user>:<key>:g<n>` prevents a second posting and a retry adopts that journal by its stored request hash (below).
 Therefore **no cleanup job is added**: there is nothing for it to clean. A committed stale PROCESSING row can only come from legacy or
 manual data; it is listed by the read-only `transaction_executor.stale_processing_keys()` and recovered by retrying the same request,
 which takes it over under its row lock (same generation, same ledger key). A live owner is never taken over: its row is uncommitted,
 so a duplicate blocks until the owner commits (it then replays) or dies (it then owns the key).
 
-**Defect found and fixed:** after a kill between the journal commit and the bookkeeping commit, a retry re-ran `check_limits`
-before `post_transaction` could recognise its own journal; one-shot guards (`BILL_ALREADY_PAID`, `ALREADY_BILLED`,
-`PROMO_ALREADY_USED`, `ALREADY_REVALUED`) then rejected a request that had posted. `_execute` now skips `check_limits` only when a
-journal already exists under this request's own ledger key; `post_transaction` still verifies identical entries
-(`IDEMPOTENCY_CONFLICT` otherwise) and a different key for the same business object still runs every check. No lifecycle or schema
-change. Evidence and limits (24 h key expiry starts a new generation; the HTTP layer is not killed): `docs/crash-recovery-evidence.md`.
+**Defect found and fixed (Stage 7), then replaced by a robust design (migration 026).** After a kill between the journal commit and the
+bookkeeping commit, a retry re-ran `check_limits` before `post_transaction` could recognise its own journal; one-shot guards
+(`BILL_ALREADY_PAID`, `ALREADY_BILLED`, `PROMO_ALREADY_USED`, `ALREADY_REVALUED`) rejected a request that had posted. The first fix skipped
+`check_limits` for the request's own ledger key, but it still ran `handler.build` first (W1: state-dependent rejections, for example a rate that
+had moved), the request hash was lost with the rolled-back row (W3: a change to a field that never reaches the ledger was accepted), a changed
+retry stored a FAILED row with the new hash that poisoned the key for the original request (W4), and adoption was reported as a new posting
+`201` (W5). W2 (the bypass was only tested for P2P and bill payment) is closed by making recovery independent of the handler.
+
+**Persisted request hash (migration 026).** `journal_transactions.request_hash CHAR(64)` stores `canonical_hash(body)`: sha256 over the
+endpoint and the complete original body (never the raw body). It is written by `post_transaction` in the same database transaction as the
+journal and its entries, so it exists if and only if the journal does. It is **write-once**: a `BEFORE UPDATE OF request_hash` trigger rejects
+any change (value to other value, value to NULL, NULL to value), so it is never overwritten by a replay or recovery and cannot be backfilled
+later. A format CHECK (`^[0-9a-f]{64}$`, added NOT VALID so no historical row is scanned) guards new rows. The ledger, hash chain, chain
+positions and all ledger triggers are untouched.
+
+**Recovery order** (`_process_transaction`, after `_acquire` has established ownership of the key):
+1. derive the ledger key `<user>:<key>:g<generation>`;
+2. look up the journal under exactly that key (read-only, `_probe_journal`);
+3. none: normal path (`build`, account locks, `check_limits`, `post_transaction`, 201);
+4. stored hash equals the incoming hash: **adopt directly**; no `handler.build`, `check_limits` or state-dependent validation runs; nothing is posted;
+   the key is marked COMPLETED (stored status 201, journal id, original-shaped body) and the call returns **200 with `Idempotent-Replayed: true`**,
+   the established replay convention; the original journal id and details are returned; it is logged as `RECOVERED`, not `POSTED`;
+5. stored hash differs: **409 `IDEMPOTENCY_CONFLICT`**; both sessions are rolled back and **no idempotency row is persisted**, so the journal,
+   entries, balances and original hash are unchanged and the original request can still recover with the same key;
+6. stored hash is NULL (legacy journal): see below.
+
+`post_transaction` additionally compares the two hashes when both are present (defence in depth behind the idempotency layer).
+
+**Legacy journals (posted before migration 026, NULL hash).** The original body cannot be reconstructed, so nothing is backfilled and a
+NULL is **not** treated as an exact match. The conservative path rebuilds the request, skips only the one-shot guards for that exact ledger key
+(they would trip over the request's own journal), and lets `post_transaction` verify type, creator, description, reference and every entry
+(`IDEMPOTENCY_CONFLICT` otherwise); a match is returned as a replay (200). Limitations: for a legacy journal `build` still runs, so a
+state-dependent rejection (moved rate, closed account) can still reject a retry that did post, and a change to a field that never reaches the
+ledger cannot be detected. This only affects a crash window on journals that already existed when 026 was applied; every journal posted afterwards
+has the hash. Deployment: apply 026 before the application version that writes the column.
+
+Evidence and limits (24 h key expiry starts a new generation; the HTTP layer is not killed): `docs/crash-recovery-evidence.md`.
 
 ## Decision 5: identity normalisation at the authentication boundary (planned)
 `created_by` is stripped inside `post_transaction` (P1 Step 1), while ownership checks, the ledger key, `idempotency_keys.user_id`

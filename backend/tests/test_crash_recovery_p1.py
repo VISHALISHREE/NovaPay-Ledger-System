@@ -156,7 +156,8 @@ def test_kill_after_the_journal_commit_keeps_the_journal_and_the_retry_adopts_it
     original = killed["journals"][0]["journal_id"]
 
     kind, res = cs.run_once(url, user, key, body, workdir=wd)                      # same key, same request
-    assert (kind, res["status"], res["journal_id"]) == ("RESULT", 201, original)   # the EXISTING journal is returned
+    # The EXISTING journal is returned as a REPLAY (200 + Idempotent-Replayed), never as a new posting (201).
+    assert (kind, res["status"], res["replayed"], res["journal_id"]) == ("RESULT", 200, True, original)
     after = cs.evidence(url, user, key, (a, b))
     assert after["ledger_entries_total"] == killed["ledger_entries_total"]         # nothing was posted a second time
     assert len(after["journals"]) == 1 and after["balances"] == killed["balances"] and chain_ok(after)
@@ -207,7 +208,7 @@ def test_bill_payment_killed_after_commit_is_recognised_on_retry_not_rejected(ur
     original = killed["journals"][0]["journal_id"]
 
     kind, res = cs.run_once(url, user, key, body, workdir=wd)
-    assert (kind, res.get("status"), res.get("journal_id")) == ("RESULT", 201, original), (kind, res)
+    assert (kind, res.get("status"), res.get("replayed"), res.get("journal_id")) == ("RESULT", 200, True, original), (kind, res)
     after = cs.evidence(url, user, key, (a,))
     assert [(r["status"], r["failure_class"]) for r in after["idempotency_rows"]] == [("COMPLETED", None)]
     assert after["ledger_entries_total"] == killed["ledger_entries_total"] and after["balances"] == {a: "750.0000"} and chain_ok(after)
@@ -246,7 +247,8 @@ def test_a_whole_balance_transfer_killed_after_commit_is_recognised_on_retry(url
     killed = cs.evidence(url, user, key, (a, b))
     assert killed["balances"] == {a: "0.0000", b: "1000.0000"}
     kind, res = cs.run_once(url, user, key, body, workdir=wd)
-    assert (kind, res.get("status"), res.get("journal_id")) == ("RESULT", 201, killed["journals"][0]["journal_id"]), (kind, res)
+    assert (kind, res.get("status"), res.get("replayed"), res.get("journal_id")) == \
+        ("RESULT", 200, True, killed["journals"][0]["journal_id"]), (kind, res)
     after = cs.evidence(url, user, key, (a, b))
     assert after["ledger_entries_total"] == killed["ledger_entries_total"] and chain_ok(after)
 
@@ -267,6 +269,7 @@ def test_concurrent_retries_after_a_post_commit_crash_produce_exactly_one_journa
     assert all(k == "RESULT" for k, _ in results), results
     ids = {r["journal_id"] for _, r in results}
     assert ids == {killed["journals"][0]["journal_id"]}
+    assert all((r["status"], r["replayed"]) == (200, True) for _, r in results)       # recovery is a replay, never a posting
     after = cs.evidence(url, user, key, (a, b))
     assert after["ledger_entries_total"] == killed["ledger_entries_total"] and len(after["journals"]) == 1 and chain_ok(after)
     assert [r["status"] for r in after["idempotency_rows"]] == ["COMPLETED"]

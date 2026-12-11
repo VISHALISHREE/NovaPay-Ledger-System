@@ -104,6 +104,26 @@ def make_biller(url, fee="0") -> str:
     return bid
 
 
+def add_rate(url, base, quote, rate, source="CRASHTEST"):
+    """Insert a fresh, valid exchange-rate snapshot (additive; the latest one wins for a new FX request)."""
+    from decimal import Decimal as D
+    r = D(str(rate))
+    db = session(url)
+    try:
+        db.execute(text("""INSERT INTO exchange_rate_snapshots (base_currency, quote_currency, rate, inverse_rate, source,
+                                                                captured_at, valid_from)
+                           VALUES (:b, :q, :r, :i, :s, now(), now() - interval '1 second')"""),
+                   {"b": base, "q": quote, "r": r, "i": (D(1) / r).quantize(D("0.00000001")), "s": source})
+        db.commit()
+    finally:
+        db.close()
+
+
+def fx_body(source, target, amount="1000.00"):
+    return {"transaction_type": "FX_CONVERSION", "payload": {"source_account_id": source, "target_account_id": target,
+            "amount": amount, "purpose_code": "TRAVEL"}}
+
+
 def deposit_body(account_id, amount="1000.00"):
     return {"transaction_type": "CUSTOMER_DEPOSIT", "payload": {"account_id": account_id, "amount": amount,
             "currency": "INR", "kyc_verified": True, "aml_screening": "CLEAR"}}
@@ -125,7 +145,7 @@ def bill_body(account_id, biller_id, reference, amount="250.00"):
 class Worker:
     """A real OS process running crash_worker.py. `kill()` terminates it without running any cleanup code."""
 
-    def __init__(self, url, user, key, body, *, point="", workdir, go_file=""):
+    def __init__(self, url, user, key, body, *, point="", workdir, go_file="", flags=()):
         self.release_file = str(Path(workdir) / f"release-{uuid.uuid4().hex}")
         body_file = Path(workdir) / f"body-{uuid.uuid4().hex}.json"
         body_file.write_text(json.dumps(body), encoding="utf-8")
@@ -135,6 +155,7 @@ class Worker:
             cmd += ["--point", point]
         if go_file:
             cmd += ["--go-file", go_file]
+        cmd += list(flags)
         env = {**os.environ, "DATABASE_URL": url, "PYTHONPATH": str(APP_PARENT), "PYTHONUNBUFFERED": "1"}
         self.proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=str(ROOT))
         self.lines: "queue.Queue[str]" = queue.Queue()
@@ -189,8 +210,8 @@ class Worker:
         return self.proc.poll() is None
 
 
-def run_once(url, user, key, body, *, workdir, point=""):
-    w = Worker(url, user, key, body, point=point, workdir=workdir)
+def run_once(url, user, key, body, *, workdir, point="", flags=()):
+    w = Worker(url, user, key, body, point=point, workdir=workdir, flags=flags)
     return w.result()
 
 

@@ -170,6 +170,7 @@ erDiagram
         timestamptz created_at "NOT NULL"
         timestamptz posted_at
         varchar_64_ request_id
+        char_64_ request_hash
     }
     ledger_chain_state {
         integer id "NOT NULL"

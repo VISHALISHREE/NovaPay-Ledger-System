@@ -148,11 +148,27 @@ def verify_existing_transaction(
     created_by,
     description,
     reference_id=None,
+    request_hash=None,
 ):
     """3
     Verify that a repeated idempotency key represents
     exactly the same transaction.
+
+    When both the stored journal and the caller carry a request hash and they
+    differ, the key was used for a different original request (defence in depth
+    behind the idempotency layer). A NULL on either side (journals posted before
+    migration 026, or internal callers) is not treated as a conflict here; the
+    structural comparison below still applies.
     """
+
+    if (
+        request_hash is not None
+        and existing.request_hash is not None
+        and existing.request_hash.strip() != request_hash
+    ):
+        raise IdempotencyConflictError(
+            "Idempotency key was already used with a different request."
+        )
 
     if (
         existing.transaction_type != transaction_type
@@ -215,9 +231,14 @@ def post_transaction(
     description=None,
     reference_id=None,
     before_commit=None,
+    request_hash=None,
 ):
     """
     Post a financial transaction atomically.
+
+    request_hash (optional) is the canonical hash of the original API request. It is
+    stored on the journal in this same transaction (write-once) so a crash-recovery
+    retry can identify the journal by request identity alone.
 
     before_commit(db, journal_id) runs inside the same database transaction,
     after the entries are written and just before COMMIT, so handlers can make
@@ -283,6 +304,7 @@ def post_transaction(
                 created_by,
                 description,
                 reference_id=reference_id,
+                request_hash=request_hash,
             )
 
             db.rollback()
@@ -412,6 +434,7 @@ def post_transaction(
                 created_by,
                 description,
                 reference_id=reference_id,
+                request_hash=request_hash,
             )
 
             db.rollback()
@@ -429,6 +452,7 @@ def post_transaction(
     created_by=created_by,
     status="DRAFT",
     request_id=current_request_id.get(),
+    request_hash=request_hash,
 )
 
         db.add(journal)

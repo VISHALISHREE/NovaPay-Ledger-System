@@ -211,12 +211,24 @@ def _acquire(idem, user_id, key, request_hash):
     raise retryable_conflict("Could not acquire idempotency key; retry.")
 
 
-def _journal_exists(db, ledger_key) -> bool:
-    return db.execute(select(JournalTransaction.journal_id)
-                      .where(JournalTransaction.idempotency_key == ledger_key)).first() is not None
+class _RequestHashConflict(Exception):
+    """Carries the 409 raised when a journal under this ledger key belongs to a different original request."""
+
+    def __init__(self, api_error):
+        super().__init__(str(api_error))
+        self.api_error = api_error
 
 
-def _execute(work, handler, payload, user_id, ledger_key):
+def _probe_journal(db, ledger_key):
+    """READ-ONLY: (journal_id, request_hash) of the journal already posted under this ledger key, or None."""
+    row = db.execute(select(JournalTransaction.journal_id, JournalTransaction.request_hash)
+                     .where(JournalTransaction.idempotency_key == ledger_key)).first()
+    if row is None:
+        return None
+    return row.journal_id, (row.request_hash.strip() if row.request_hash else None)
+
+
+def _execute(work, handler, payload, user_id, ledger_key, request_hash, skip_limits=False):
     built = handler.build(work, payload, user_id)
 
     # Lock every involved account in one sorted call (deadlock-free), then
@@ -225,13 +237,11 @@ def _execute(work, handler, payload, user_id, ledger_key):
         work,
         [e["account_id"] for e in built.entries] + list(built.extra_lock_ids),
     )
-    # Crash recovery (Stage 7): if a journal already exists under THIS request's ledger key, the journal committed but
-    # the bookkeeping row did not (the process died in between). Limit and one-shot checks (BILL_ALREADY_PAID,
-    # ALREADY_BILLED, PROMO_ALREADY_USED, ...) would now trip over the request's OWN journal and wrongly reject a
-    # request that DID post, so they are skipped for exactly this key. Nothing can post: post_transaction below finds
-    # the journal, verifies the entries are identical (a different request is an IDEMPOTENCY_CONFLICT) and returns it.
-    # A NEW key for the same business object still runs every check.
-    if not _journal_exists(work, ledger_key):
+    # skip_limits is True only for a legacy journal (posted before migration 026, request_hash NULL) already found under
+    # THIS request's ledger key: its one-shot guards (BILL_ALREADY_PAID, ...) would trip over the request's own journal.
+    # post_transaction below still verifies every entry is identical (anything else is an IDEMPOTENCY_CONFLICT) and can
+    # never post a second journal. A new key for the same business object always runs every check.
+    if not skip_limits:
         handler.check_limits(work, payload, built)
 
     posted = post_transaction(
@@ -243,6 +253,7 @@ def _execute(work, handler, payload, user_id, ledger_key):
         description=built.description,
         reference_id=built.reference_id,
         before_commit=lambda db, jid: handler.finalize(db, payload, built, jid),
+        request_hash=request_hash,
     )
     return posted["journal_id"]
 
@@ -295,9 +306,36 @@ def _process_transaction(user_id, client_key, body) -> Result:
         ledger_key = f"{user_id}:{client_key}:g{value}"
         work = SessionLocal()
 
+        adopted = False
         try:
-            journal_id = _execute(work, handler, payload, user_id, ledger_key)
+            # Crash recovery (ADR-008 Decision 4): ownership is established; look up the journal for EXACTLY this ledger
+            # key BEFORE building or validating anything. A journal here means an earlier attempt committed and died
+            # before its bookkeeping row did.
+            found = _probe_journal(work, ledger_key)
+            if found is not None:
+                found_id, stored_hash = found
+                if stored_hash is not None and stored_hash != request_hash:
+                    # Different original request under the same key. Nothing is written anywhere: the journal, its
+                    # entries and its hash are untouched, and the idempotency row (inserted in this still-open
+                    # transaction) is rolled back, so the ORIGINAL request can still recover with this key.
+                    work.rollback()
+                    idem.rollback()
+                    _log(handler, user_id, client_key, None, "CONFLICT", started)
+                    raise _RequestHashConflict(idempotency_conflict(
+                        "Idempotency key was already used for a different request."))
+                if stored_hash is not None:
+                    journal_id = found_id        # identical request: adopt, no rebuild, no re-validation
+                    adopted = True
+                else:
+                    # Legacy journal (NULL hash): identity cannot be proven from the hash, so it is NOT adopted blindly.
+                    # build() runs and post_transaction verifies every entry matches; only the one-shot guards are skipped.
+                    journal_id = _execute(work, handler, payload, user_id, ledger_key, request_hash, skip_limits=True)
+                    adopted = True
+            else:
+                journal_id = _execute(work, handler, payload, user_id, ledger_key, request_hash)
             response = render_journal(work, journal_id)
+        except _RequestHashConflict:
+            raise                                # already rolled back; never persisted as FAILED
         except Exception as exc:
             work.rollback()
             api_error = translate(exc)
@@ -336,9 +374,15 @@ def _process_transaction(user_id, client_key, body) -> Result:
         row.updated_at = datetime.now(timezone.utc)
         idem.commit()
 
+        if adopted:
+            _log(handler, user_id, client_key, response, "RECOVERED", started)
+            return Result(200, response, replayed=True)
         _log(handler, user_id, client_key, response, "POSTED", started)
         return Result(201, response)
 
+    except _RequestHashConflict as conflict:
+        idem.rollback()
+        raise conflict.api_error
     except Exception:
         idem.rollback()
         raise
