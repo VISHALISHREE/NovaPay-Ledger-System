@@ -179,5 +179,5 @@ alert when the ratio crosses thresholds set by Treasury.
 ### 5.5 Regulatory reconstruction and export format [PARTIAL]
 Schema: every entry carries journal id, account, amount, currency, effective and posted timestamps, creator, request id (via the journal), previous hash and hash,
 so a period can be reconstructed. Implemented export: CSV statements and the gzip-CSV cold export with SHA-256 manifest; integrity is proven by re-running chain
-verification over the exported range. The chosen format is CSV, not Parquet (deviation recorded in `docs/submission-notes.md`). No single endpoint produces a
+verification over the exported range. The default format is CSV; Parquet is available as an option (`--format parquet`, see `docs/archival.md`; the object-store deviation is recorded in `docs/submission-notes.md`). No single endpoint produces a
 "complete regulatory export" bundle.

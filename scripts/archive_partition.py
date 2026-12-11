@@ -3,9 +3,12 @@
 
     python scripts/archive_partition.py archive  YYYY-MM [--as-of ISO] [--dry-run]
     python scripts/archive_partition.py verify   YYYY-MM
-    python scripts/archive_partition.py export-cold YYYY-MM --out-dir DIR [--as-of ISO]
-    python scripts/archive_partition.py verify-file DIR/ledger_YYYY_MM.csv.gz
-    python scripts/archive_partition.py restore  DIR/ledger_YYYY_MM.csv.gz [--dry-run]
+    python scripts/archive_partition.py export-cold YYYY-MM --out-dir DIR [--as-of ISO] [--format csv|parquet]
+    python scripts/archive_partition.py verify-file DIR/ledger_YYYY_MM.csv.gz   (or .parquet)
+    python scripts/archive_partition.py restore  DIR/ledger_YYYY_MM.csv.gz [--dry-run]   (or .parquet)
+
+CSV is the default. --format parquet needs the optional pyarrow package (backend/requirements-parquet.txt);
+without it the command is refused (exit 1) before anything is written.
 
 --as-of simulates the clock to exercise the retention policy (hot 90d, warm 7y,
 cold beyond). Exit codes: 0 ok, 1 refused/failed verification, 2 usage/connection.
@@ -26,6 +29,7 @@ def main(argv=None) -> int:
     v = sub.add_parser("verify"); v.add_argument("month")
     e = sub.add_parser("export-cold"); e.add_argument("month")
     e.add_argument("--out-dir", required=True); e.add_argument("--as-of")
+    e.add_argument("--format", choices=["csv", "parquet"], default="csv")
     vf = sub.add_parser("verify-file"); vf.add_argument("path")
     r = sub.add_parser("restore"); r.add_argument("path"); r.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
@@ -34,8 +38,13 @@ def main(argv=None) -> int:
         from _cli_common import ROOT  # noqa: F401  (sets sys.path)
         import os
         os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://unused/unused")
+        from app.errors import ApiError
         from app.services.archive_service import verify_cold_file
-        res = verify_cold_file(args.path)
+        try:
+            res = verify_cold_file(args.path)
+        except ApiError as exc:
+            print(f"REFUSED: {exc}", file=sys.stderr)
+            return 1
         print(json.dumps(res, indent=2))
         return 0 if res["status"] == "VERIFIED" else 1
 
@@ -63,7 +72,7 @@ def main(argv=None) -> int:
             return 0 if res["status"] == "VERIFIED" else 1
         if args.cmd == "export-cold":
             y, m = parse_month(args.month)
-            res = svc.export_cold(db, y, m, args.out_dir, actor, parse_as_of(args.as_of))
+            res = svc.export_cold(db, y, m, args.out_dir, actor, parse_as_of(args.as_of), fmt=args.format)
             db.commit()
             print(json.dumps(res, indent=2))
             return 0

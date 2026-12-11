@@ -6,7 +6,9 @@ into the monthly-partitioned warm table `ledger_entries_archive`, with every
 column (including `hash` / `previous_hash`) preserved byte-for-byte and proven
 equal by SET comparison, row count and a content digest recorded in an
 append-only manifest. Cold storage is a deterministic gzip-CSV file with a
-sidecar manifest and SHA-256. Nothing here deletes or updates ledger rows.
+sidecar manifest and SHA-256; with `fmt="parquet"` the same month is written as one
+compressed, typed Parquet file (optional `pyarrow`, imported lazily, never required
+for normal operation). Nothing here deletes or updates ledger rows.
 
 All functions take a Session and DO NOT COMMIT; callers decide (this makes the
 whole flow testable inside a rolled-back transaction).
@@ -38,6 +40,9 @@ HOT_DAYS = 90
 WARM_YEARS = 7
 MIN_RETENTION_YEARS = 10
 EXPORT_FORMAT_VERSION = 1
+EXPORT_FORMATS = ("csv", "parquet")
+PARQUET_COMPRESSION = "zstd"
+PARQUET_SUFFIX = ".parquet"
 
 COLUMNS = ["entry_id", "journal_id", "account_id", "entry_type", "amount",
            "currency", "effective_date", "posted_at", "created_by",
@@ -305,11 +310,122 @@ def _canonical_csv_row(r) -> list[str]:
     return out
 
 
-def export_cold(db, year: int, month: int, out_dir, actor: str, as_of=None):
-    """Write the month to <out_dir>/ledger_YYYY_MM.csv.gz (+ .manifest.json) after
-    re-verifying the warm copy, and record an append-only export row.
-    The file is deterministic (gzip mtime=0, sorted columns/keys). Idempotent."""
+# ------------------------------------------------------------ parquet (optional)
 
+def _pyarrow():
+    """Import the optional dependency lazily; a missing package is a clear, early refusal."""
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise ArchiveError(
+            "TXN_4308", "Parquet export/verify/restore needs the optional 'pyarrow' package "
+            "(pip install -r backend/requirements-parquet.txt). Use --format csv or install it.",
+            {"missing_dependency": "pyarrow"}) from exc
+    return pa, pq
+
+
+def _parquet_schema(pa, meta=None):
+    """Typed schema: exact NUMERIC(19,4) as decimal128(19,4), timestamptz as UTC microsecond timestamps
+    (PostgreSQL stores instants, so UTC loses nothing), JSON metadata as its canonical text."""
+    ts = pa.timestamp("us", tz="UTC")
+    s_ = pa.string()
+    fields = [
+        pa.field("entry_id", s_, nullable=False), pa.field("journal_id", s_, nullable=False),
+        pa.field("account_id", pa.int64(), nullable=False), pa.field("entry_type", s_, nullable=False),
+        pa.field("amount", pa.decimal128(19, 4), nullable=False), pa.field("currency", s_, nullable=False),
+        pa.field("effective_date", ts, nullable=False), pa.field("posted_at", ts, nullable=False),
+        pa.field("created_by", s_, nullable=False), pa.field("reference_type", s_),
+        pa.field("reference_id", s_), pa.field("narrative", s_), pa.field("hash", s_),
+        pa.field("previous_hash", s_), pa.field("metadata", s_, nullable=False),
+        pa.field("created_at", ts, nullable=False), pa.field("idempotency_key", s_, nullable=False),
+        pa.field("chain_position", pa.int64(), nullable=False),
+    ]
+    assert [f.name for f in fields] == COLUMNS
+    schema = pa.schema(fields)
+    return schema.with_metadata(meta) if meta else schema
+
+
+def _parquet_value(c, v):
+    if v is None:
+        return None
+    if c == "amount":
+        return Decimal(v).quantize(Decimal("0.0001"))
+    if c in ("effective_date", "posted_at", "created_at"):
+        return v.astimezone(timezone.utc)
+    if c == "metadata":
+        return json.dumps(v, sort_keys=True, separators=(",", ":"))
+    if c in ("hash", "previous_hash", "currency"):
+        return str(v).strip()
+    if c in ("account_id", "chain_position"):
+        return int(v)
+    return str(v)
+
+
+def _parquet_meta(start, m) -> dict:
+    """File-level key/value metadata: month, digest and chain range travel inside the file itself."""
+    return {"novapay.format_version": str(EXPORT_FORMAT_VERSION), "novapay.month": f"{start:%Y-%m}",
+            "novapay.content_digest": m["content_digest"].strip(),
+            "novapay.min_chain_position": str(m["min_chain_position"]),
+            "novapay.max_chain_position": str(m["max_chain_position"]),
+            "novapay.first_entry_hash": (m["first_entry_hash"] or "").strip(),
+            "novapay.last_entry_hash": (m["last_entry_hash"] or "").strip()}
+
+
+def _write_parquet(path, rows, meta):
+    pa, pq = _pyarrow()
+    cols = {c: [] for c in COLUMNS}
+    for r in rows:
+        for c in COLUMNS:
+            cols[c].append(_parquet_value(c, r[c]))
+    schema = _parquet_schema(pa, meta)
+    table = pa.table([pa.array(cols[c], type=schema.field(c).type) for c in COLUMNS], schema=schema)
+    tmp = Path(str(path) + ".tmp")
+    try:
+        # One row group, no dictionary encoding, fixed codec/level, no wall-clock values: same rows -> same bytes
+        # (for one pyarrow version; the content digest in the manifest is version independent).
+        pq.write_table(table, tmp, compression=PARQUET_COMPRESSION, compression_level=3,
+                       use_dictionary=False, row_group_size=max(len(rows), 1), version="2.6")
+        tmp.replace(path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return len(rows)
+
+
+def _read_parquet(path):
+    """(sha256 of the file, rows as canonical strings, schema errors, file metadata)."""
+    pa, pq = _pyarrow()
+    raw = Path(path).read_bytes()
+    # Single-threaded on purpose: reading a corrupted file with the default thread pool made the process abort at
+    # interpreter exit (SIGABRT, "terminate called without an active exception") even though the failure was reported.
+    table = pq.read_table(io.BytesIO(raw), use_threads=False)
+    errors = []
+    if not table.schema.equals(_parquet_schema(pa), check_metadata=False):
+        errors.append({"type": "SCHEMA_MISMATCH"})
+        return hashlib.sha256(raw).hexdigest(), [], errors, {}
+    meta = {k.decode(): v.decode() for k, v in (table.schema.metadata or {}).items()}
+    out = []
+    for r in table.to_pylist():
+        r = {**r, "metadata": json.loads(r["metadata"])}
+        out.append(dict(zip(COLUMNS, _canonical_csv_row(r))))
+    return hashlib.sha256(raw).hexdigest(), out, errors, meta
+
+
+def _is_parquet(path) -> bool:
+    return str(path).endswith(PARQUET_SUFFIX)
+
+
+def export_cold(db, year: int, month: int, out_dir, actor: str, as_of=None, fmt: str = "csv"):
+    """Write the month to <out_dir>/ledger_YYYY_MM.csv.gz or .parquet (+ .manifest.json) after
+    re-verifying the warm copy, and record an append-only export row.
+    The file is deterministic (gzip mtime=0, sorted columns/keys; Parquet: fixed codec, one row group,
+    no wall-clock values). Idempotent. One cold export is recorded per month, in one format."""
+
+    if fmt not in EXPORT_FORMATS:
+        raise ArchiveError("TXN_4310", f"Unknown export format '{fmt}'; use one of {list(EXPORT_FORMATS)}.")
+    if fmt == "parquet":
+        _pyarrow()                       # missing dependency: refuse BEFORE any check, file or row is touched
     as_of = as_of or utc_now()
     start, end = month_bounds(year, month)
     if month_tier(year, month, as_of) != "COLD":
@@ -326,21 +442,29 @@ def export_cold(db, year: int, month: int, out_dir, actor: str, as_of=None):
                        {"m": m["manifest_id"]}).scalar()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    name = f"ledger_{start:%Y_%m}.csv.gz"
+    name = f"ledger_{start:%Y_%m}.csv.gz" if fmt == "csv" else f"ledger_{start:%Y_%m}{PARQUET_SUFFIX}"
     path = out_dir / name
     if prior:
+        if _is_parquet(prior) != (fmt == "parquet"):
+            raise ArchiveError("TXN_4309", f"{start:%Y-%m} was already exported as '{prior}'; only one cold export "
+                               "is recorded per month, so it cannot also be exported as " + fmt + ".",
+                               {"existing_file": prior})
         return {"file": str(path), "created": False, "file_name": prior}
 
-    buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\n")
-    w.writerow(COLUMNS)
-    n = 0
-    for r in _rows(db, "ledger_entries_archive", start, end):
-        w.writerow(_canonical_csv_row(r))
-        n += 1
-    with open(path, "wb") as raw:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
-            gz.write(buf.getvalue().encode("utf-8"))
+    if fmt == "csv":
+        buf = io.StringIO()
+        w = csv.writer(buf, lineterminator="\n")
+        w.writerow(COLUMNS)
+        n = 0
+        for r in _rows(db, "ledger_entries_archive", start, end):
+            w.writerow(_canonical_csv_row(r))
+            n += 1
+        with open(path, "wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
+                gz.write(buf.getvalue().encode("utf-8"))
+    else:
+        meta = _parquet_meta(start, m)
+        n = _write_parquet(path, list(_rows(db, "ledger_entries_archive", start, end)), meta)
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
     sidecar = {"format_version": EXPORT_FORMAT_VERSION, "file": name, "file_sha256": sha,
                "rows": n, "month": f"{start:%Y-%m}", "content_digest": m["content_digest"].strip(),
@@ -349,6 +473,8 @@ def export_cold(db, year: int, month: int, out_dir, actor: str, as_of=None):
                "first_entry_hash": (m["first_entry_hash"] or "").strip() or None,
                "last_entry_hash": (m["last_entry_hash"] or "").strip() or None,
                "columns": COLUMNS}
+    if fmt == "parquet":
+        sidecar.update({"format": "parquet", "compression": PARQUET_COMPRESSION})
     (out_dir / (name + ".manifest.json")).write_text(
         json.dumps(sidecar, indent=2, sort_keys=True), encoding="utf-8")
     db.execute(text("""INSERT INTO archive_cold_exports
@@ -365,16 +491,7 @@ def _read_cold(path):
     return hashlib.sha256(raw).hexdigest(), list(csv.DictReader(io.StringIO(text_)))
 
 
-def verify_cold_file(path) -> dict:
-    """Offline check of an exported file against its sidecar (no database)."""
-    path = Path(path)
-    side = json.loads(Path(str(path) + ".manifest.json").read_text(encoding="utf-8"))
-    sha, rows = _read_cold(path)
-    errors = []
-    if sha != side["file_sha256"]:
-        errors.append({"type": "FILE_SHA_MISMATCH"})
-    if len(rows) != side["rows"]:
-        errors.append({"type": "ROW_COUNT_MISMATCH"})
+def _digest_rows(rows):
     h = hashlib.sha256()
     for r in rows:
         h.update("|".join([
@@ -382,7 +499,42 @@ def verify_cold_file(path) -> dict:
             r["amount"], r["entry_type"], r["account_id"], r["currency"],
             r["effective_date"]]).encode("utf-8"))
         h.update(b"\n")
-    if h.hexdigest() != side["content_digest"]:
+    return h.hexdigest()
+
+
+def _read_any(path):
+    """(sha256, rows as canonical strings, errors, file metadata) for a CSV(.gz) or Parquet cold file."""
+    if _is_parquet(path):
+        return _read_parquet(path)
+    sha, rows = _read_cold(path)
+    return sha, rows, [], {}
+
+
+def verify_cold_file(path) -> dict:
+    """Offline check of an exported file against its sidecar (no database).
+    CSV and Parquet use the SAME content digest over canonical strings, so the format cannot change the result."""
+    path = Path(path)
+    if _is_parquet(path):
+        _pyarrow()                                    # clear refusal first, even before the sidecar is looked at
+    side = json.loads(Path(str(path) + ".manifest.json").read_text(encoding="utf-8"))
+    if _is_parquet(path):
+        try:
+            sha, rows, errors, meta = _read_any(path)
+        except Exception as exc:                      # a damaged Parquet file must FAIL verification, not crash
+            raw_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+            errors = [{"type": "UNREADABLE_FILE", "error": type(exc).__name__}]
+            if raw_sha != side["file_sha256"]:
+                errors.insert(0, {"type": "FILE_SHA_MISMATCH"})
+            return {"status": "FAILED", "rows": 0, "file_sha256": raw_sha, "errors": errors}
+        if meta.get("novapay.content_digest") != side["content_digest"]:
+            errors.append({"type": "METADATA_MISMATCH"})
+    else:
+        sha, rows, errors, _meta = _read_any(path)
+    if sha != side["file_sha256"]:
+        errors.append({"type": "FILE_SHA_MISMATCH"})
+    if len(rows) != side["rows"]:
+        errors.append({"type": "ROW_COUNT_MISMATCH"})
+    if _digest_rows(rows) != side["content_digest"]:
         errors.append({"type": "DIGEST_MISMATCH"})
     return {"status": "VERIFIED" if not errors else "FAILED", "rows": len(rows),
             "file_sha256": sha, "errors": errors}
@@ -396,7 +548,7 @@ def restore_from_cold(db, path, actor: str):
     check = verify_cold_file(path)
     if check["status"] != "VERIFIED":
         raise ArchiveError("TXN_4304", "Cold file failed verification.", {"errors": check["errors"]})
-    _, rows = _read_cold(path)
+    rows = _read_any(path)[1]
     if not rows:
         return {"restored": 0}
     first = datetime.fromisoformat(rows[0]["effective_date"])

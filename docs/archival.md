@@ -38,7 +38,27 @@ python scripts/manage_partitions.py detach 2018-03 --as-of 2026-12-01
 ```
 
 The export is a deterministic gzip CSV plus a manifest recording SHA-256 and row count (also stored in
-`archive_cold_exports`). `detach` is refused unless the month is COLD, manifested and exported, and it
+`archive_cold_exports`).
+
+**Parquet (optional, A7.1 "compressed Parquet files").** Add `--format parquet` to `export-cold` (default stays `csv`):
+
+```
+pip install -r backend/requirements-parquet.txt                 # optional; the application never imports pyarrow
+python scripts/archive_partition.py export-cold 2018-03 --out-dir ./cold --as-of 2026-12-01 --format parquet
+python scripts/archive_partition.py verify-file ./cold/ledger_2018_03.parquet
+python scripts/archive_partition.py restore ./cold/ledger_2018_03.parquet [--dry-run]
+```
+
+`verify-file` and `restore` pick the reader from the file suffix. The Parquet file has the same 18 columns as the CSV, typed:
+`amount` is `decimal128(19,4)` (exact, never float), the three timestamps are UTC microsecond timestamps (PostgreSQL stores instants,
+so nothing is lost), `account_id`/`chain_position` are int64, `metadata` is its canonical JSON text, NULL stays NULL. It is zstd
+compressed, one row group, dictionary encoding off, no wall-clock values, so the same rows give the same bytes (for one pyarrow
+version). The file footer also carries the month, content digest and chain range; the sidecar adds `format` and `compression`.
+Verification uses the **same content digest as the CSV**, so the format cannot change what is attested, and checks the file SHA-256,
+row count, schema and footer metadata. Without `pyarrow` the command is refused (`TXN_4308`, exit 1) before any file or row is touched;
+CSV keeps working. One cold export is recorded per month in one format (`UNIQUE(manifest_id)`): asking for the other format afterwards is
+refused (`TXN_4309`). Writing goes through a temp file, so a failed export leaves no partial file and no export row; the hot ledger is
+never written. Limitation shared with CSV: an empty-string narrative restores as NULL (NULL and '' are not distinguished on restore). `detach` is refused unless the month is COLD, manifested and exported, and it
 **detaches (never drops)** the partition table; the hot rows remain. Copy exported files to
 write-once/off-site storage and record their location outside the database.
 

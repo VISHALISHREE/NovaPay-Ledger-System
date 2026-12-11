@@ -48,7 +48,7 @@ route is a new table + dual-write + cut-over migration, not an in-place conversi
 |---|---|---|---|
 | HOT | 0-90 days | `ledger_entries` | the only place new entries are written; archiving refused (TXN_4300) |
 | WARM | 90 days - 7 years | hot table **and** verified copy in `ledger_entries_archive` | copy must pass `verify_archive` or it is discarded (TXN_4301) |
-| COLD | > 7 years | deterministic gzip CSV + sidecar manifest (`archive_cold_exports`) | partition may be *detached* (never dropped) only when manifested and exported |
+| COLD | > 7 years | deterministic gzip CSV (default) or optional Parquet + sidecar manifest (`archive_cold_exports`) | partition may be *detached* (never dropped) only when manifested and exported |
 | Purge | > 10 years (`MIN_RETENTION_YEARS`) | nothing automatic | `purge-report` lists candidates; deletion is a human, audited, out-of-band decision |
 
 Tier boundaries are injectable (`--as-of`) so they are testable without waiting years.

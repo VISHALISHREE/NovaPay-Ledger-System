@@ -244,8 +244,9 @@ idempotency key and transaction/request logs agree. Scheduled in the stages that
   company approval.
 * **UUID v7: documented deviation.** Identifiers stay UUID v4 (`gen_random_uuid()`), account ids stay BIGINT. Historical ids are not rewritten.
 * **REVERSAL_PENDING: not applicable** (Decision 1).
-* **Parquet:** CSV remains the default archive format. An optional `--format parquet` using an optional `pyarrow` dependency is
-  planned (Stage 8); the application must not require `pyarrow` for normal operation. Until then the cold tier is gzip CSV.
+* **Parquet:** implemented (Stage 8) as an optional `--format parquet` on `archive_partition.py export-cold`, using the optional `pyarrow`
+  dependency (`backend/requirements-parquet.txt`, imported lazily; the application never requires it). CSV remains the default.
+  Object storage (S3/Athena) is still not provided: files are written to a local directory for the operator to copy off-site.
 
 ## Consequences
 * Lifecycle vocabulary of the PDF becomes visible through additive read-only surfaces, without touching ledger rows.

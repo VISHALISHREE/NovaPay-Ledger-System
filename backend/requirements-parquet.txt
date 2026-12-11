@@ -1,0 +1,3 @@
+# OPTIONAL: only needed for `archive_partition.py export-cold --format parquet` and for verifying/restoring .parquet files.
+# The application and the CSV archive never import it. The test image installs it so the Parquet tests run.
+pyarrow==26.0.1

@@ -16,7 +16,7 @@ Docker suite. The earlier full-requirement audit is not reproduced here. Source 
 | 8 | A3 nightly FX revaluation | Partial: report-only job done; posting not scheduled | `fx_revaluation_report` (23:30 UTC, opt-in, READ ONLY) reports exposure, rate health and the unrealised result revaluation would book; `test_fx_report_job_p1.py`. **Accounting revaluation is not scheduled and needs separate explicit approval** |
 | 9 | Scheduler duplicate protection, retries, recovery, operator-retry audit | Done (framework) | `job_runs` + `scheduler_service.py`; `test_scheduler_p1.py` (concurrent claim, backoff, max attempts, stale takeover, lost claim); `job_run_events` (migration 025) + `test_operator_retry_audit_p1.py` (reason, operator, attempt, failed-retry record, append-only) |
 | 10 | A7.2 native partitioning of `ledger_entries` | Deviation (documented) | ADR-003 / D3. Not implemented by decision |
-| 11 | A7 Parquet cold export | Open | Optional `pyarrow` export planned (Stage 8) |
+| 11 | A7 Parquet cold export | Done (local files; no object store) | `export-cold --format parquet`, same digest/verify/restore as CSV; optional `pyarrow`; `test_archival_parquet_p1.py`; `docs/archival.md` |
 | 12 | UUID v7 | Deviation (documented) | D1 |
 | 13 | Identity normalised at the authentication boundary | Open | Designed (ADR-008 Decision 5), not implemented |
 | 14 | OpenAPI journal/error schemas | Done | `openapi.yaml` validated 3.0.3; hand-added, see `openapi-notes.md` |
