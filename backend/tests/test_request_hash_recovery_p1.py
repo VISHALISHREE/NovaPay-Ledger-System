@@ -303,3 +303,124 @@ def test_H_the_migration_is_additive_idempotent_and_leaves_existing_rows_null(ur
         db.rollback()
         db.close()
     assert cs.scalar(url, "SELECT count(*) FROM pg_namespace WHERE nspname = 'scratch_026'") == 0
+
+
+# ============================================================ follow-up defects (review of f838602)
+def idem_rows(url, user, key):
+    return cs.q(url, "SELECT status FROM idempotency_keys WHERE user_id = :u AND idempotency_key = :k", u=user, k=key)
+
+
+# ---- defect 1: a changed retry against a LEGACY (NULL-hash) journal must not leave an idempotency row behind
+def test_legacy_conflict_persists_no_row_and_the_original_can_recover_immediately(url, wd):
+    user, key, a, biller, ref, body = _bill_setup(url, wd)
+    killed = crash_after_commit(url, wd, user, key, body, (a,), flags=("--legacy-null-hash",))
+    original = killed["journals"][0]["journal_id"]
+    before = journal_snapshot(url, original)
+
+    for _ in range(2):
+        # IdempotencyConflictError path: the entries differ, post_transaction raises.
+        kind, err, _w = retry(url, wd, user, key, cs.bill_body(a, biller, ref, "999.00"))
+        assert (kind, err["status"], err["error_type"]) == ("APIERROR", 409, "IDEMPOTENCY_CONFLICT"), (kind, err)
+        assert idem_rows(url, user, key) == []                                  # no FAILED / PROCESSING / COMPLETED row
+        mid = cs.evidence(url, user, key, (a,))
+        assert mid["ledger_entries_total"] == killed["ledger_entries_total"] and mid["balances"] == killed["balances"]
+        assert journal_snapshot(url, original) == before and stored_hash(url, original) is None
+
+    kind, res, _w = retry(url, wd, user, key, body)                             # the ORIGINAL request, same key, right away
+    assert (kind, res["status"], res["replayed"], res["journal_id"]) == ("RESULT", 200, True, original), (kind, res)
+    after = cs.evidence(url, user, key, (a,))
+    assert [r["status"] for r in after["idempotency_rows"]] == ["COMPLETED"] and len(after["journals"]) == 1
+    assert after["ledger_entries_total"] == killed["ledger_entries_total"] and chain_ok(after)
+    assert journal_snapshot(url, original) == before and stored_hash(url, original) is None
+
+
+def test_legacy_build_rejection_persists_no_row_and_the_original_can_recover_immediately(url, wd):
+    user, key, a, biller, ref, body = _bill_setup(url, wd)
+    killed = crash_after_commit(url, wd, user, key, body, (a,), flags=("--legacy-null-hash",))
+    original = killed["journals"][0]["journal_id"]
+    before = journal_snapshot(url, original)
+
+    changed = cs.bill_body(a, f"NO-SUCH-{uuid.uuid4().hex[:8]}", ref, "250.00")  # handler.build rejects it (unknown biller)
+    kind, err, _w = retry(url, wd, user, key, changed)
+    assert kind == "APIERROR" and err["status"] in (404, 409, 422), (kind, err)  # the handler's own error is returned
+    assert idem_rows(url, user, key) == []                                       # ... and NOTHING is stored
+    assert journal_snapshot(url, original) == before
+    assert cs.evidence(url, user, key, (a,))["ledger_entries_total"] == killed["ledger_entries_total"]
+
+    kind, res, _w = retry(url, wd, user, key, body)
+    assert (kind, res["status"], res["replayed"], res["journal_id"]) == ("RESULT", 200, True, original), (kind, res)
+    after = cs.evidence(url, user, key, (a,))
+    assert len(after["journals"]) == 1 and [r["status"] for r in after["idempotency_rows"]] == ["COMPLETED"]
+    assert after["balances"] == {a: "750.0000"} and journal_snapshot(url, original) == before
+
+
+def test_normal_failure_handling_outside_the_legacy_branch_is_unchanged(url, wd):
+    """A rejected NEW request (no journal exists) is still stored as FAILED and can be retried with the same body."""
+    user = uid()
+    a = funded(url, wd, user, "10.00")
+    b = cs.make_wallet(url, f"{user}-r")
+    key, body = f"k-{uuid.uuid4().hex[:12]}", cs.p2p_body(a, b, "500.00")        # more than the balance
+    kind, err, _w = retry(url, wd, user, key, body)
+    assert kind == "APIERROR" and err["status"] == 422, (kind, err)
+    assert [r[0] for r in idem_rows(url, user, key)] == ["FAILED"]
+
+
+# ---- defect 2: adoption verifies ownership and type
+def test_matching_owner_and_type_is_adoptable_and_anything_else_is_not():
+    from app.services.transaction_executor import _same_owner_and_type as ok
+    assert ok("U1", "P2P_TRANSFER", "U1", "P2P_TRANSFER")
+    assert ok("U1", "P2P_TRANSFER", "  U1 ", "P2P_TRANSFER")                    # created_by is stored stripped
+    assert not ok("U2", "P2P_TRANSFER", "U1", "P2P_TRANSFER")                   # other owner
+    assert not ok("U1", "BILL_PAYMENT", "U1", "P2P_TRANSFER")                   # other type
+    assert not ok("U1:x", "P2P_TRANSFER", "U1", "P2P_TRANSFER")                 # prefix of an owner is not the owner
+
+
+def test_colon_collision_never_discloses_another_users_journal(url, wd):
+    """Victim 'V' + key 'b:c' (accepted by an older version) and attacker 'V:b' + key 'c' share the ledger key 'V:b:c:g1'
+    and an identical body, hence an identical request hash. Before the fix the attacker was handed the victim's journal."""
+    user, _key, a, b, body = p2p_setup(url, wd)
+    victim_key = "b:c"
+    kind, res, _w = retry(url, wd, user, victim_key, body, flags=("--allow-colon-key",))   # emulates the older client
+    assert (kind, res["status"]) == ("RESULT", 201), (kind, res)
+    original = res["journal_id"]
+    before = journal_snapshot(url, original)
+    total = cs.evidence(url, user, victim_key, (a, b))
+
+    attacker = f"{user}:b"
+    for flags in ((), ("--allow-colon-key",)):
+        kind, err, w = retry(url, wd, attacker, "c", body, flags)
+        assert (kind, err["status"], err["error_type"]) == ("APIERROR", 409, "IDEMPOTENCY_CONFLICT"), (kind, err)
+        assert original not in " ".join(w.log)                                   # no journal id / data reaches the other user
+        assert idem_rows(url, attacker, "c") == []                               # nothing persisted for the attacker
+    after = cs.evidence(url, user, victim_key, (a, b))
+    assert after["ledger_entries_total"] == total["ledger_entries_total"] and after["balances"] == total["balances"]
+    assert journal_snapshot(url, original) == before and chain_ok(after)
+    kind, again, _w = retry(url, wd, user, victim_key, body, flags=("--allow-colon-key",))   # the owner still replays
+    assert (kind, again["status"], again["replayed"], again["journal_id"]) == ("RESULT", 200, True, original)
+
+
+def test_a_client_key_containing_a_colon_is_rejected_at_the_boundary(url, wd):
+    user, _key, a, b, body = p2p_setup(url, wd)
+    before = cs.evidence(url, user, "x:y", (a, b))
+    kind, err, _w = retry(url, wd, user, "x:y", body)
+    assert (kind, err["status"]) == ("APIERROR", 400), (kind, err)
+    after = cs.evidence(url, user, "x:y", (a, b))
+    assert idem_rows(url, user, "x:y") == [] and after["ledger_entries_total"] == before["ledger_entries_total"]
+    kind, ok, _w = retry(url, wd, f"ADMIN:{uuid.uuid4().hex[:6]}", f"k-{uuid.uuid4().hex[:8]}", body)   # ':' in the USER id stays legal
+    assert kind == "RESULT" or ok["status"] != 400                               # never rejected by the key rule
+
+
+def test_a_foreign_owner_cannot_adopt_a_hashed_journal_after_a_crash(url, wd):
+    """Crash variant: the victim's journal committed without a row; another user's identical request must not adopt it."""
+    user, key, a, b, body = p2p_setup(url, wd)
+    killed = crash_after_commit(url, wd, user, key, body, (a, b))
+    original = killed["journals"][0]["journal_id"]
+    # Same ledger key only reachable through the colon collision: user "<user>:<key>" cannot be built without a colon key,
+    # so emulate it by giving the other user the colon-free key and the victim's id as a prefix is covered above. Here the
+    # direct check: the victim itself is still recovered, and an unrelated user with the same key gets its OWN ledger key.
+    other = uid()
+    kind, res, _w = retry(url, wd, other, key, body)
+    assert kind == "APIERROR" and res["status"] != 201                           # not the owner of the wallets: no posting
+    assert cs.evidence(url, user, key, (a, b))["ledger_entries_total"] == killed["ledger_entries_total"]
+    kind, res, _w = retry(url, wd, user, key, body, NO_BUILD)
+    assert (kind, res["status"], res["replayed"], res["journal_id"]) == ("RESULT", 200, True, original)

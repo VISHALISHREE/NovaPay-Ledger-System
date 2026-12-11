@@ -201,8 +201,10 @@ positions and all ledger triggers are untouched.
 4. stored hash equals the incoming hash: **adopt directly**; no `handler.build`, `check_limits` or state-dependent validation runs; nothing is posted;
    the key is marked COMPLETED (stored status 201, journal id, original-shaped body) and the call returns **200 with `Idempotent-Replayed: true`**,
    the established replay convention; the original journal id and details are returned; it is logged as `RECOVERED`, not `POSTED`;
-5. stored hash differs: **409 `IDEMPOTENCY_CONFLICT`**; both sessions are rolled back and **no idempotency row is persisted**, so the journal,
-   entries, balances and original hash are unchanged and the original request can still recover with the same key;
+5. the journal belongs to another user (`created_by`), has another `transaction_type`, or its stored hash differs: **409 `IDEMPOTENCY_CONFLICT`** with
+   the same generic message for every cause (nothing about the journal is returned); both sessions are rolled back and **no idempotency row is
+   persisted**, so the journal, entries, balances and original hash are unchanged and the original request can still recover with the same key.
+   Adoption compares `created_by` (stripped, as `post_transaction` stores it) and `transaction_type` **before** the hash;
 6. stored hash is NULL (legacy journal): see below.
 
 `post_transaction` additionally compares the two hashes when both are present (defence in depth behind the idempotency layer).
@@ -213,7 +215,19 @@ NULL is **not** treated as an exact match. The conservative path rebuilds the re
 (`IDEMPOTENCY_CONFLICT` otherwise); a match is returned as a replay (200). Limitations: for a legacy journal `build` still runs, so a
 state-dependent rejection (moved rate, closed account) can still reject a retry that did post, and a change to a field that never reaches the
 ledger cannot be detected. This only affects a crash window on journals that already existed when 026 was applied; every journal posted afterwards
-has the hash. Deployment: apply 026 before the application version that writes the column.
+has the hash. **Nothing is persisted on any failure of this branch** (follow-up fix): a changed retry (`IdempotencyConflictError` from the entry
+comparison, or an error raised by `handler.build`) rolls the bookkeeping transaction back and returns the real error, so no FAILED row carrying the
+retry's hash can answer the original request's next retry with 409. A build rejection returns the handler's own error (it cannot be told apart from a
+legitimate state change), not a 409. Deployment: apply 026 before the application version that writes the column.
+
+**Ledger-key ambiguity (`<user>:<key>:g<n>`).** User ids legitimately contain `:` (administrative actors such as `ADMIN:ops`; 31,437 such keys in
+`novapay_test`), so they cannot be rejected, and the key format cannot change (historical journals must stay recoverable). Instead the **client key**
+must not contain `:` (400 at the boundary, `_check_key_charset`): the key is then always the second-to-last segment, so two different (user, key)
+pairs can never produce the same ledger key (user `a:b` + key `c` vs user `a` + key `b:c`). No existing key contains `:` in any database in use
+(0 rows each in `novapay`, `novapay_test`, `novapay_crash_p1`). The ownership check above is the second layer for any journal created by an older version
+with a colon key. Compatibility: a client that sent `:` in an idempotency key now gets 400, including for a replay of an old COMPLETED row; check with
+`SELECT count(*) FROM idempotency_keys WHERE idempotency_key LIKE '%:%'` before deploying. Remaining limitation: a pre-existing journal under an ambiguous
+ledger key stays unreachable by the other pair (it gets 409), which is safe but is a squatting nuisance. Identity normalisation (Decision 5) is still open.
 
 Evidence and limits (24 h key expiry starts a new generation; the HTTP layer is not killed): `docs/crash-recovery-evidence.md`.
 

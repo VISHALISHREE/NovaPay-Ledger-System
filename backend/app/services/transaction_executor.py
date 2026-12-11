@@ -212,7 +212,11 @@ def _acquire(idem, user_id, key, request_hash):
 
 
 class _RequestHashConflict(Exception):
-    """Carries the 409 raised when a journal under this ledger key belongs to a different original request."""
+    """Carries an API error that must be returned with NOTHING persisted (no FAILED/PROCESSING/COMPLETED idempotency row).
+
+    Used when the journal found under this ledger key belongs to a different request or owner, and for every failure
+    of the legacy (NULL-hash) recovery branch: committing a row that carries the retry's request hash would make the
+    original request's own retry a 409 until the key expires."""
 
     def __init__(self, api_error):
         super().__init__(str(api_error))
@@ -220,12 +224,23 @@ class _RequestHashConflict(Exception):
 
 
 def _probe_journal(db, ledger_key):
-    """READ-ONLY: (journal_id, request_hash) of the journal already posted under this ledger key, or None."""
-    row = db.execute(select(JournalTransaction.journal_id, JournalTransaction.request_hash)
+    """READ-ONLY: the journal already posted under this ledger key, or None.
+
+    Returns (journal_id, request_hash or None, created_by, transaction_type)."""
+    row = db.execute(select(JournalTransaction.journal_id, JournalTransaction.request_hash,
+                            JournalTransaction.created_by, JournalTransaction.transaction_type)
                      .where(JournalTransaction.idempotency_key == ledger_key)).first()
     if row is None:
         return None
-    return row.journal_id, (row.request_hash.strip() if row.request_hash else None)
+    return (row.journal_id, (row.request_hash.strip() if row.request_hash else None),
+            row.created_by, row.transaction_type)
+
+
+def _same_owner_and_type(created_by, transaction_type, user_id, expected_type) -> bool:
+    """Adoption and legacy recovery must never hand out another user's (or another type's) journal.
+
+    `post_transaction` strips `created_by` before storing it, so the caller is compared the same way."""
+    return created_by == user_id.strip() and transaction_type == expected_type
 
 
 def _execute(work, handler, payload, user_id, ledger_key, request_hash, skip_limits=False):
@@ -258,6 +273,15 @@ def _execute(work, handler, payload, user_id, ledger_key, request_hash, skip_lim
     return posted["journal_id"]
 
 
+def _check_key_charset(client_key):
+    """The ledger key is "<user>:<key>:g<n>". User ids legitimately contain ':' (for example "ADMIN:ops"), so the CLIENT
+    key must not: then the key is always the second-to-last segment and two different (user, key) pairs can never produce
+    the same ledger key (user "a:b" + key "c" vs user "a" + key "b:c"). No existing key contains ':' (checked on every
+    database in use); a deployment with such keys must review them first (docs/deployment.md)."""
+    if ":" in client_key:
+        raise bad_request("X-Idempotency-Key must not contain ':'.")
+
+
 def process_transaction(user_id, client_key, body) -> Result:
     with _gate:
         return _process_transaction(user_id, client_key, body)
@@ -271,6 +295,7 @@ def _process_transaction(user_id, client_key, body) -> Result:
     if not client_key or len(client_key) > 128 or not client_key.isprintable():
         raise bad_request(
             "A valid X-Idempotency-Key (1-128 printable chars) is required.")
+    _check_key_charset(client_key)
     if not isinstance(body, dict):
         raise bad_request("Request body must be a JSON object.")
 
@@ -307,28 +332,33 @@ def _process_transaction(user_id, client_key, body) -> Result:
         work = SessionLocal()
 
         adopted = False
+        legacy = False
         try:
             # Crash recovery (ADR-008 Decision 4): ownership is established; look up the journal for EXACTLY this ledger
             # key BEFORE building or validating anything. A journal here means an earlier attempt committed and died
             # before its bookkeeping row did.
             found = _probe_journal(work, ledger_key)
             if found is not None:
-                found_id, stored_hash = found
-                if stored_hash is not None and stored_hash != request_hash:
-                    # Different original request under the same key. Nothing is written anywhere: the journal, its
-                    # entries and its hash are untouched, and the idempotency row (inserted in this still-open
-                    # transaction) is rolled back, so the ORIGINAL request can still recover with this key.
+                found_id, stored_hash, found_by, found_type = found
+                if (not _same_owner_and_type(found_by, found_type, user_id, handler.transaction_type)
+                        or (stored_hash is not None and stored_hash != request_hash)):
+                    # Another user's journal, another transaction type, or a different original request under the same
+                    # key. Nothing is written anywhere and NOTHING about the journal is returned (the message is the same
+                    # for every cause): the journal, its entries and its hash are untouched, and the idempotency row
+                    # (inserted in this still-open transaction) is rolled back, so the ORIGINAL request can still recover.
                     work.rollback()
                     idem.rollback()
                     _log(handler, user_id, client_key, None, "CONFLICT", started)
                     raise _RequestHashConflict(idempotency_conflict(
                         "Idempotency key was already used for a different request."))
                 if stored_hash is not None:
-                    journal_id = found_id        # identical request: adopt, no rebuild, no re-validation
+                    journal_id = found_id        # identical request, same owner and type: adopt, no rebuild
                     adopted = True
                 else:
                     # Legacy journal (NULL hash): identity cannot be proven from the hash, so it is NOT adopted blindly.
                     # build() runs and post_transaction verifies every entry matches; only the one-shot guards are skipped.
+                    # ANY failure here (IdempotencyConflictError, a build rejection, ...) leaves nothing persisted, see below.
+                    legacy = True
                     journal_id = _execute(work, handler, payload, user_id, ledger_key, request_hash, skip_limits=True)
                     adopted = True
             else:
@@ -343,6 +373,13 @@ def _process_transaction(user_id, client_key, body) -> Result:
                 idem.rollback()   # unexpected: leave no key behind
                 _log(handler, user_id, client_key, None, "ERROR", started, exc)
                 raise
+            if legacy:
+                # A journal already exists under this key, so a failed re-validation must not be stored: a FAILED row with
+                # THIS request's hash would answer the original request's retry with 409 until the key expires. The caller
+                # still receives the real error (409 for a changed request, the handler's error for a build rejection).
+                idem.rollback()
+                _log(handler, user_id, client_key, None, "CONFLICT", started, api_error)
+                raise _RequestHashConflict(api_error)
             from app.errors import error_body
             row = idem.execute(
                 select(IdempotencyKey).where(

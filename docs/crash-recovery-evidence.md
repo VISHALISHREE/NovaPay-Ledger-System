@@ -58,6 +58,12 @@ ownership of the key is established the journal under the exact ledger key is lo
 | legacy journal (NULL hash, emulated with `--legacy-null-hash`) | not adopted blindly: rebuilt, every entry verified, one-shot guards skipped for this key only, returned as a 200 replay; hash stays NULL; a changed request is 409 |
 | 4 identical + 2 changed concurrent retries | the 4 get 200 replay of the same journal, the 2 get 409; exactly 1 journal, 1 COMPLETED key |
 
+Follow-up fixes after the review of `f838602` (each reproduced as a failing test first, then fixed): (1) a changed retry against a **legacy** journal
+used to commit a FAILED row with the retry's hash, so the original request got 409 until expiry; it now persists nothing and the original recovers
+immediately (conflict path and `handler.build` rejection path). (2) adoption did not check ownership: a colliding ledger key (`V` + `b:c` vs `V:b` + `c`) with an
+identical body returned the victim's journal to another user; adoption now compares `created_by` and `transaction_type` first (409, nothing disclosed, nothing persisted)
+and a client key containing `:` is rejected with 400.
+
 Integrity: an UPDATE that changes `request_hash` (value to other, to NULL, or NULL to value on a legacy journal) is rejected by the trigger; the
 ledger immutability triggers are enabled and still reject UPDATE/DELETE of entries. The migration is also exercised in a rolled-back scratch
 schema (idempotent, existing rows stay NULL, format check, write-once). Tests: `test_request_hash_recovery_p1.py`, `test_crash_recovery_p1.py`.
