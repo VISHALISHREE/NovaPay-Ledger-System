@@ -14,7 +14,6 @@ DUPLICATE_EXTERNAL_REFERENCE; per ledger movement with no external line: MISSING
 the outcome is stored in `system_checks` (check_name external_reconciliation:<SOURCE>).
 """
 
-from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import text

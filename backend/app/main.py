@@ -20,6 +20,7 @@ from app.routes.closures import router as closures_router
 from app.routes.customers import router as customers_router
 from app.routes.fx import router as fx_router
 from app.routes.health import router as health_router
+from app.routes.confirmations import router as confirmations_router
 from app.routes.settlements import router as settlements_router
 from app.routes.loans import router as loans_router
 from app.routes.reports import router as reports_router
@@ -127,6 +128,7 @@ def create_app(env=None, auth_mode=None, jwt_secret=None, trust=None,
     app.include_router(closures_router, prefix="/api/v1")
     app.include_router(customers_router, prefix="/api/v1")
     app.include_router(settlements_router, prefix="/api/v1")
+    app.include_router(confirmations_router, prefix="/api/v1")
 
     @app.get("/")
     def root():

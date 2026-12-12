@@ -3,7 +3,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.errors import ApiError, forbidden, not_found, unauthenticated
+from app.errors import ApiError, not_found, unauthenticated
 from app.services import report_service
 from app.services.balance_service import get_normal_balance
 from app.security import authorize_account, require_actor

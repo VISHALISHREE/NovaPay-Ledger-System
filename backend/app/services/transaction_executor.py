@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from pydantic import ValidationError
-from sqlalchemy import select, text, update
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app import config
@@ -43,7 +43,7 @@ from app.services.balance_service import InsufficientBalanceError
 from app.services.ledger_service import (
     IdempotencyConflictError, LedgerValidationError, post_transaction,
 )
-from app.services import lifecycle
+from app.services import lifecycle, posting_standards
 from app.services.lifecycle import classify_failure, lifecycle_state
 from app.services import retry_queue
 from app.services.transactions import get_handler
@@ -270,6 +270,8 @@ def _execute(work, handler, payload, user_id, ledger_key, request_hash, skip_lim
     # never post a second journal. A new key for the same business object always runs every check.
     if not skip_limits:
         handler.check_limits(work, payload, built)
+
+    posting_standards.enforce(work, handler.transaction_type, built.entries)     # Part C case study 1: one standard for all teams
 
     posted = post_transaction(
         work,

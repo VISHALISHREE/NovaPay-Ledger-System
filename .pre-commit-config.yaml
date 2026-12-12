@@ -1,10 +1,18 @@
 # Local hooks (pip install pre-commit; pre-commit install --hook-type pre-commit --hook-type commit-msg)
+# Spec Part E2: "Run linting and unit tests on every commit" + Conventional Commits.
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.6.9
     hooks:
-      - id: ruff
-        args: ["--select", "E9,F63,F7,F82,F401,F811"]
+      - id: ruff            # rules from ruff.toml
+  - repo: local
+    hooks:
+      - id: unit-tests      # DB-free unit tests (hash chain computation); the DB-backed suite runs in CI / `docker compose run tests`
+        name: unit tests (hash chain)
+        entry: python scripts/dev/run_unit_tests.py
+        language: system
+        pass_filenames: false
+        files: ^(backend|scripts)/.*\.py$
   - repo: https://github.com/compilerla/conventional-pre-commit
     rev: v3.4.0
     hooks:

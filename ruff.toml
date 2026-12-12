@@ -1,0 +1,12 @@
+# Lint gate enforced by CI (.github/workflows/ci.yml) and pre-commit: real defects only (syntax errors, undefined names,
+# unused/redefined imports). Style rules (E501/E70x/E741) are deliberately NOT enforced: the code base has never been
+# auto-formatted and a mass reformat would obscure the history of a financial ledger.
+line-length = 140
+target-version = "py312"
+
+[lint]
+select = ["E9", "F63", "F7", "F82", "F401", "F811"]
+
+[lint.per-file-ignores]
+# pytest fixtures are imported from other test modules and re-declared as parameters: F811 is a known false positive there
+"backend/tests/**" = ["F811"]

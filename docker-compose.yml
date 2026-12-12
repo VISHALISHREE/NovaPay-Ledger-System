@@ -8,7 +8,7 @@ x-app: &app
 
 services:
   db:
-    image: postgres:16
+    image: postgres:16.15
     # Docker's default /dev/shm is 64MB; parallel query workers on large scans fail with
     # "could not resize shared memory segment" (found by the Stage 8 benchmark).
     shm_size: "256mb"

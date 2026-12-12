@@ -1,5 +1,7 @@
 # P1 Step 2 compliance tracker
 
+> **Current status (Phase 3, 2026-12-12): 974 passed, 0 failed, 8 skipped, 95.21 % coverage, 37 migration files (001-036 plus 001a), hash chain VERIFIED over 22,455 entries, clean-copy `docker compose` run; see `docs/coverage/README.md` and `docs/compliance/final-matrix.md`.** Figures quoted below for earlier phases (27 / 35 migration files, 780 / 886 tests) are history, kept as written.
+
 **Status as of 2026-12-11, code at commit `c9f9888` (Stage 8) plus the final documentation commit; Phase 1 update 2026-12-12 below.** Every row reflects the implementation at that commit unless a row carries a Phase 1 note. Last verified full Docker suite at `c9f9888`: 780 passed, 8 skipped, 0 failed; the fresh coverage run (2026-12-11) reproduced it: 780 passed, 8 skipped, 0 failed, line coverage 97% (`docs/coverage/README.md`).
 
 > **Phase 1 update (2026-12-12, uncommitted working tree on top of `be35092`).** Rows 1, 10, 12 and the closing list changed: persisted lifecycle and `reversals` (migration 029), native partitioning (migration 030, ADR-009; tested in isolation, **not applied to the main `novapay` database**), UUID v7 for new rows (migration 027), and the Part A/B resilience and reporting items. Phase 1 full-suite result: 886 passed, 0 failed, 8 skipped; coverage 95%; hash chain VERIFIED over 22,227 entries (isolated database). See `docs/compliance/phase1-matrix.md`, which also lists what is still PARTIAL or not met.
@@ -25,6 +27,6 @@ Docker suite. The earlier full-requirement audit is not reproduced here. Source 
 | 13 | Identity normalised at the authentication boundary | Open | Designed (ADR-008 Decision 5), not implemented |
 | 14 | OpenAPI journal/error schemas | Done | `openapi.yaml` validated 3.0.3; hand-added, see `openapi-notes.md` |
 
-Databases: migrations 021-034 are applied to isolated/test databases only. The main `novapay` database is still at migration 020 (0 `ledger_entries` rows, 0 `archive_cold_exports`) and has not received them; applying them is a deliberate owner action (`docs/migrations.md`).
+Databases: migrations 021-036 are applied to isolated/test databases only. The main `novapay` database is still at migration 020 (0 `ledger_entries` rows, 0 `archive_cold_exports`) and has not received them; applying them is a deliberate owner action (`docs/migrations.md`).
 
 Still open after Phase 1 (see `docs/compliance/phase1-matrix.md`): identity normalisation (ADR-008 Decision 5); S3 / Athena object store (cold storage is local); **Speed Demon not achieved**; CI workflow written but **never executed**; the payment gateway, bank-transfer API and FX provider are **simulated**; entry-level `status` is a derived view, not a column. Items listed as open in earlier versions of this paragraph (Reversal Summary, external reconciliation, rate limiting, graceful degradation, anomaly heuristics, UUID v7, native partitioning) are implemented in Phase 1 with the limits stated in the matrix.

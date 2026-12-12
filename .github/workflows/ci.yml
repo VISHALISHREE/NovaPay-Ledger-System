@@ -16,7 +16,7 @@ permissions:
 env:
   POSTGRES_USER: novapay
   POSTGRES_PASSWORD: ci-only-password-not-a-secret
-  PYTHON_VERSION: "3.12"
+  PYTHON_VERSION: "3.12.16"
 
 jobs:
   lint:
@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: pip install ruff==0.6.9
-      - run: ruff check backend scripts --select E9,F63,F7,F82,F401,F811
+      - run: ruff check backend scripts   # rules and per-file ignores come from ruff.toml
 
   commit-convention:
     runs-on: ubuntu-latest
@@ -52,7 +52,7 @@ jobs:
     needs: lint
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16.15
         env:
           POSTGRES_USER: ${{ env.POSTGRES_USER }}
           POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}

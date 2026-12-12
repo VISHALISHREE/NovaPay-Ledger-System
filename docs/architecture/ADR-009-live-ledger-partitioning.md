@@ -68,5 +68,5 @@ rows, positions and hashes, chain VERIFIED.
 
 ## Rollout (for the project owner)
 
-Migrations 021-034 are pending on the main `novapay` database (it is at 020 with 0 ledger rows). Back up first, run
+Migrations 021-036 are pending on the main `novapay` database (it is at 020 with 0 ledger rows). Back up first, run
 `python scripts/migrate.py up`, then `python scripts/manage_partitions.py create --months-ahead 6` and `python scripts/verify_hashes.py`.

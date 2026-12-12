@@ -26,6 +26,7 @@ EOD_JOB = "eod_trial_balance"
 HASH_JOB = "hash_chain_verification"
 FX_JOB = "fx_revaluation_report"
 FX_POST_JOB = "fx_revaluation_posting"
+FX_MONITOR_JOB = "fx_holding_monitor"
 
 
 class TrialBalanceUnbalanced(TerminalJobFailure):
@@ -80,7 +81,26 @@ def compute_trial_balance_report(db, run_date: date) -> dict:
 def eod_trial_balance(db, claim) -> dict:
     begin_read_only(db)
     lock_or_busy(db, EOD_JOB)
-    return compute_trial_balance_report(db, claim.run_date)
+    try:
+        return compute_trial_balance_report(db, claim.run_date)
+    except TrialBalanceUnbalanced as exc:
+        _alert_unbalanced(claim.run_date, str(exc))        # Part C case study 1: minutes, not days - page operations now
+        raise
+
+
+def _alert_unbalanced(run_date, message: str) -> None:
+    """Own session (the job transaction is READ ONLY). Never raises: the finding itself must still fail the job."""
+    try:
+        from app.database import SessionLocal
+        from app.services import ops_service
+        s = SessionLocal()
+        try:
+            ops_service.raise_alert(s, "CRITICAL", "TRIAL_BALANCE", f"End-of-day trial balance is unbalanced for {run_date}: {message}",
+                                    {"run_date": run_date.isoformat()}, dedupe_key=f"trial-balance-{run_date.isoformat()}")
+        finally:
+            s.close()
+    except Exception:                                # noqa: BLE001
+        svc._log("eod_alert_failed", job=EOD_JOB)
 
 
 # ----------------------------------------------------------------------------- nightly hash-chain verification
@@ -166,7 +186,25 @@ def fx_revaluation_posting(db, claim) -> dict:
             "summary": f"posted revaluation journal {res.body['journal_id']}"}
 
 
+def fx_holding_monitor(db, claim) -> dict:
+    """Part C case study 2: liability drift (exact) and rounding residue, with alerts. Reads only; alerts use their own session."""
+    from app.database import SessionLocal
+    from app.services import fx_monitor
+    begin_read_only(db)
+    lock_or_busy(db, FX_MONITOR_JOB)
+    result = fx_monitor.check(db, claim.run_date, raise_alerts=False)
+    if result["findings"]:
+        s = SessionLocal()
+        try:
+            fx_monitor.check(s, claim.run_date, raise_alerts=True)
+        finally:
+            s.close()
+    return {"job": FX_MONITOR_JOB, "status": result["status"], "findings": len(result["findings"]),
+            "summary": f"{result['status']} findings={len(result['findings'])}"}
+
+
 svc.register(JobSpec(EOD_JOB, "23:55", eod_trial_balance))
+svc.register(JobSpec(FX_MONITOR_JOB, "23:40", fx_holding_monitor))
 svc.register(JobSpec(HASH_JOB, "02:00", hash_chain_verification))
 svc.register(JobSpec(FX_JOB, "23:30", fx_revaluation_report))
 svc.register(JobSpec(FX_POST_JOB, "23:45", fx_revaluation_posting, mode="LIVE"))

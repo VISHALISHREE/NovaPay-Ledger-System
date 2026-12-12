@@ -20,13 +20,14 @@ from pydantic import Field
 from sqlalchemy import text
 
 from app import config
-from app.errors import ApiError, business_rule, not_found
+from app.errors import business_rule, not_found
+from app.services import refund_breaker
 from app.services.transactions.base import (
     Amount, BasePayload, BuiltTransaction, Currency, TransactionHandler,
     register,
 )
 from app.services.transactions.common import (
-    THIRD_PARTY_TYPES, advisory_lock, is_reversed, line, original_payment,
+    THIRD_PARTY_TYPES, is_reversed, line, original_payment,
     quantize, require_privileged, returned_component, returned_principal,
     system_account_id, uncharge_lines,
 )
@@ -148,6 +149,9 @@ class _RefundBase(TransactionHandler):
                 "REFUND_EXCEEDS_ORIGINAL", "TXN_4046",
                 "Refund exceeds the remaining refundable amount.",
                 {"remaining": str(remaining), "requested": str(amount)})
+
+        # Part C case study 4: halt refunds if the refund/payment ratio is out of proportion (operator reset).
+        refund_breaker.guard(db, orig["currency"], amount, orig["type"] in THIRD_PARTY_TYPES)
 
         if str(already) != built.context["already_returned"]:
             entries, returned, already = self._entries(
@@ -291,13 +295,15 @@ def record_reversal(db, original_journal_id, reversal_journal_id, reason):
         VALUES (:o, :r, :k, :why, :by)"""), {"o": original_journal_id, "r": reversal_journal_id, "k": info[0],
                                              "why": reason or "Transaction reversal", "by": info[1]})
     t = db.execute(text("SELECT clock_timestamp()")).scalar_one()
-    for frm, to in (("POSTED", "REVERSAL_PENDING"), ("REVERSAL_PENDING", "REVERSED")):
+    # distinct, increasing timestamps: events are ordered by (occurred_at, event_id) and a shared timestamp left the order to the random v7 id
+    for step, (frm, to) in enumerate((("POSTED", "REVERSAL_PENDING"), ("REVERSAL_PENDING", "REVERSED"))):
         db.execute(text("""
             INSERT INTO transaction_lifecycle_events (journal_id, user_id, idempotency_key, transaction_type, from_state,
                                                       to_state, detail, occurred_at)
             VALUES (:j, :u, :k, :t, :f, :s, :d, :at)"""),
                    {"j": original_journal_id, "u": info[1], "k": info[0], "t": info[2], "f": frm, "s": to,
-                    "d": f"reversal journal {reversal_journal_id}: {reason}"[:500], "at": t})
+                    "d": f"reversal journal {reversal_journal_id}: {reason}"[:500],
+                    "at": t + timedelta(microseconds=step)})
 
 
 for _h in (FullRefundHandler(), PartialRefundHandler(), ReversalHandler()):

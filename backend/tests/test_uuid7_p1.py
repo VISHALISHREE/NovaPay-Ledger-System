@@ -1,6 +1,5 @@
 """Spec A2.3: time-sortable UUID v7 identifiers (Phase 1, Part A)."""
 
-import uuid
 
 from sqlalchemy import text
 

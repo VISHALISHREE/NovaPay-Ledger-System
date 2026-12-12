@@ -27,7 +27,7 @@ from app import config
 from app.database import SessionLocal
 from app.services import fx_service
 from app.services import scheduler_service as svc
-from app.services.scheduler_service import TerminalJobFailure, run_job
+from app.services.scheduler_service import run_job
 
 D0 = date(2034, 6, 15)
 T0 = datetime(2034, 6, 15, 23, 31, tzinfo=timezone.utc)

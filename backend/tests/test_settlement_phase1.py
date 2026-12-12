@@ -15,17 +15,24 @@ from app import config, integrations
 from app.database import SessionLocal
 from app.errors import ApiError
 from app.services import settlement_service
-from app.services.transactions.common import is_privileged
 from tests.conftest import new_key
-from tests.test_api_transactions import assert_balanced, balance, deposit_body, post
+from tests.test_api_transactions import assert_balanced, deposit_body, post
 from tests.test_transaction_types import ADMIN, cb, err_type, qr, tx
 
 D = Decimal
 
 
 def run_date():
-    """A unique far-future date per call, so reruns never collide with an earlier COMPLETED run."""
-    return date(2100, 1, 1) + timedelta(days=random.randint(0, 3000))
+    """A far-future date with NO settlement run yet. (A bare random pick collided with an earlier COMPLETED run about 1 time in
+    12 on a long-lived database, and that run did not include the merchant just created: an intermittent false failure.)"""
+    db = SessionLocal()
+    try:
+        while True:
+            d = date(2100, 1, 1) + timedelta(days=random.randint(0, 20000))
+            if not db.execute(text("SELECT 1 FROM settlement_runs WHERE run_date = :d"), {"d": d}).first():
+                return d
+    finally:
+        db.close()
 
 
 def merchant(name):

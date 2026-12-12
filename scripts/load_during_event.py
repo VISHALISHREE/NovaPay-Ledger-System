@@ -10,7 +10,6 @@ and the event's own duration and exit code. Stdlib only. Everything it prints is
 import argparse
 import json
 import random
-import statistics
 import subprocess
 import threading
 import time

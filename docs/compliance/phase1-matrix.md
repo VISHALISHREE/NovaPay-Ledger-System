@@ -1,5 +1,7 @@
 # Phase 1 compliance matrix - specification Parts A and B
 
+> **Historical (Phase 1).** The verification figures at the end (35 migration files, 886 tests, 58 OpenAPI paths) are those of Phase 1. Current figures: `docs/compliance/final-matrix.md`.
+
 Source: `493556C_Ledger_System_Double_Entry_Accounting.pdf` (project code 493556C), Parts A (pp. 3-26) and B (pp. 27-36). Every requirement below
 was extracted from the PDF text and checked against the repository **as of this phase**, not against earlier reports. Status values:
 **COMPLETE** (implemented and evidenced), **PARTIAL** (a smaller form exists; the gap is stated), **MISSING**, **NOT VERIFIED**.

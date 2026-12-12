@@ -79,14 +79,14 @@ def record_sequence(db, user_id, idempotency_key, transaction_type, journal_id, 
 def record_rejected(user_id, idempotency_key, transaction_type, detail):
     """Best-effort INITIATED -> REJECTED for a request refused at validation (bad schema, duplicate key with another
     body). Uses its own session so it persists even though no idempotency row is written; never raises."""
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     try:
         from app.database import SessionLocal
         db = SessionLocal()
         try:
             now = datetime.now(timezone.utc)
             record_sequence(db, user_id, idempotency_key, transaction_type or "UNKNOWN", None,
-                            [("INITIATED", now), ("REJECTED", now, detail)])
+                            [("INITIATED", now), ("REJECTED", now + timedelta(microseconds=1), detail)])
             db.commit()
         finally:
             db.close()

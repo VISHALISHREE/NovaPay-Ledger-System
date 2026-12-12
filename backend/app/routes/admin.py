@@ -8,7 +8,7 @@ from app import integrations, metrics
 from app.database import get_db
 from app.errors import bad_request, service_unavailable
 from app.security import require_admin
-from app.services import ops_service, quarantine_service, retry_queue
+from app.services import ops_service, quarantine_service, refund_breaker, retry_queue
 
 router = APIRouter(prefix="/admin", tags=["Operations"])
 
@@ -44,6 +44,49 @@ def get_metrics(actor: str = Depends(require_admin), db: Session = Depends(get_d
 def dependencies(actor: str = Depends(require_admin)):
     """Circuit-breaker state of every external dependency."""
     return {"breakers": integrations.breaker_states()}
+
+
+@router.get("/refund-breaker")
+def refund_breaker_status(currency: str = Query(default="INR", min_length=3, max_length=3),
+                          actor: str = Depends(require_admin), db: Session = Depends(get_db)):
+    """State of the refund-ratio circuit breaker and the current window ratio (derived from the ledger)."""
+    return refund_breaker.status(db, currency.upper())
+
+
+@router.post("/refund-breaker/reset")
+def refund_breaker_reset(body: dict = Body(default={}), actor: str = Depends(require_admin),
+                         db: Session = Depends(get_db)):
+    """Close the refund-ratio breaker after an operator has investigated why refunds spiked."""
+    return refund_breaker.reset(db, actor, body.get("reason"))
+
+
+@router.get("/liquidity")
+def liquidity(actor: str = Depends(require_admin), db: Session = Depends(get_db)):
+    """Real-time liquidity position per currency (derived from the ledger, no batch lag) and 1h/4h/24h flows."""
+    from app.services import liquidity_service
+    return liquidity_service.position(db)
+
+
+@router.post("/liquidity/check")
+def liquidity_check(actor: str = Depends(require_admin), db: Session = Depends(get_db)):
+    """Evaluate the early-warning thresholds now and raise operations alerts for any breach."""
+    from app.services import liquidity_service
+    r = liquidity_service.check_early_warning(db)
+    return {"status": r["status"], "findings": r["findings"]}
+
+
+@router.get("/fx-monitor")
+def fx_monitor_report(actor: str = Depends(require_admin), db: Session = Depends(get_db)):
+    """FX holding discrepancy detection: liability drift (exact) and rounding residue (measured). Read-only."""
+    from app.services import fx_monitor
+    return fx_monitor.check(db, raise_alerts=False)
+
+
+@router.post("/fx-monitor/run")
+def fx_monitor_run(actor: str = Depends(require_admin), db: Session = Depends(get_db)):
+    """Same checks, raising operations alerts for any finding."""
+    from app.services import fx_monitor
+    return fx_monitor.check(db, raise_alerts=True)
 
 
 @router.get("/alerts")

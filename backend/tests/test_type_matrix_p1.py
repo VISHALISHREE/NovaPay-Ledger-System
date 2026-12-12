@@ -39,7 +39,17 @@ def test_type_happy_path_exact_and_balanced(env, number, name, ok, bad, edge):
     assert r.status_code == 201, r.text
     posted = r.json()
     assert posted["status"] == "POSTED" and posted["transaction_type"] == name
-    assert ledger_entry_count() - before == len(posted["entries"]) >= 2
+    # A USD->INR conversion that sells previously bought foreign currency also books a SEPARATE FX_REALISED_PL journal (ADR-007);
+    # on a database that already holds FX stock those 2 extra entries are legitimate, so count them out explicitly.
+    from sqlalchemy import text
+    from app.database import SessionLocal
+    db = SessionLocal()
+    try:
+        realised = db.execute(text("SELECT count(*) FROM ledger_entries WHERE metadata->>'conversion_journal_id' = :j "
+                                   "AND reference_type = 'FX_REALISED_PL'"), {"j": posted["journal_id"]}).scalar_one()
+    finally:
+        db.close()
+    assert ledger_entry_count() - before - realised == len(posted["entries"]) >= 2
     assert_balanced(posted)                                  # per-currency debits == credits
     assert all(e["chain_position"] for e in posted["entries"])
     fetched = env.client.get(f"/api/v1/transactions/{posted['journal_id']}",

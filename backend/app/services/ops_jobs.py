@@ -41,6 +41,28 @@ def cleanup_stale_processing(db, older_than_seconds=None):
     return [(r[0], r[1]) for r in rows]
 
 
+_last_liquidity_check = 0.0
+
+
+def liquidity_tick(force: bool = False):
+    """Evaluate the liquidity early-warning thresholds at most every LIQUIDITY_CHECK_SECONDS (Part C case study 5)."""
+    import time
+    from app import config
+    from app.database import SessionLocal
+    from app.services import liquidity_service
+    global _last_liquidity_check
+    now = time.monotonic()
+    if not force and now - _last_liquidity_check < config.LIQUIDITY_CHECK_SECONDS:
+        return None
+    _last_liquidity_check = now
+    db = SessionLocal()
+    try:
+        r = liquidity_service.check_early_warning(db)
+        return {"status": r["status"], "findings": len(r["findings"])}
+    finally:
+        db.close()
+
+
 def run_cycle(retry_limit=20):
     """One pass of every background job. Returns a summary dict (also what the worker logs)."""
     from app.database import SessionLocal
@@ -55,4 +77,5 @@ def run_cycle(retry_limit=20):
     summary["retry_queue"] = retry_queue.process_due(limit=retry_limit)
     from app.services import fx_realised
     summary["fx_realised_backfilled"] = fx_realised.backfill_missing()
+    summary["liquidity"] = liquidity_tick()
     return summary

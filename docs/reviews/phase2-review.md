@@ -41,7 +41,7 @@ root path. Authorization policy per endpoint: `docs/security.md` and `docs/api/e
 | 6 | seeds for USD/EUR/GBP/JPY to INR | DONE | `seeds/exchange_rates.sql` (4 sample rows labelled `SAMPLE_SEED`) |
 | 6 | FX journal pattern | DEVIATION | PDF's 5-line example does not balance; we post an 8-line per-currency-balanced pattern (`submission-notes.md` #6) |
 | 7 | Two or more concurrency strategies; 50 concurrent withdrawals = 20 successes; 20 concurrent P2P | DONE | `test_50_concurrent_withdrawals_exactly_20_succeed`, `test_20_concurrent_p2p...`; ADR-002 |
-| 7 | `tests/load/` with k6/Locust | MISSING | thread-based pytest tests only |
+| 7 | `tests/load/` with k6/Locust | MISSING at the time; **closed in Phase 3** | k6 scripts now in `backend/tests/load/` (`docs/performance.md` 3.2); at the time of this review only thread-based pytest tests existed |
 | 8 | Full reversal (#16), partial refund (#17), 3 fee policies, over-refund prevention, race test | DONE | `test_refunds.py` (23 tests), `test_reversal_service.py`, `test_refund_service.py`; incident-008 |
 | 8 | `reversals` table, Reversal Summary report | MISSING | reversals are REVERSAL journals + unique index |
 | 9 | All 20 types, each with >= 3 integration tests; 500 random transactions across all 20 types | PARTIAL | 23 handlers registered; `test_transaction_types.py` has 41 tests for the non-refund types, so an average below 3 per type; the 500/1000 runs use 11 transaction kinds, not all 20, and a weighted (not uniform) mix |

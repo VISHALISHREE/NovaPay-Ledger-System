@@ -1,0 +1,38 @@
+{
+  "event": {
+    "cmd": "python scripts/migrate.py up",
+    "seconds": 1.01,
+    "exit": 0,
+    "stdout_tail": "APPLYING 036_journal_source_channel.sql ... ok\n",
+    "stderr_tail": ""
+  },
+  "phases": {
+    "before": {
+      "requests": 632,
+      "errors": 0,
+      "error_statuses": {},
+      "p50_ms": 66.4,
+      "p95_ms": 356.7,
+      "p99_ms": 457.4,
+      "max_ms": 1438.5
+    },
+    "during": {
+      "requests": 43,
+      "errors": 0,
+      "error_statuses": {},
+      "p50_ms": 65.3,
+      "p95_ms": 321.7,
+      "p99_ms": 401.5,
+      "max_ms": 401.5
+    },
+    "after": {
+      "requests": 1080,
+      "errors": 0,
+      "error_statuses": {},
+      "p50_ms": 68.4,
+      "p95_ms": 314.5,
+      "p99_ms": 387.0,
+      "max_ms": 418.8
+    }
+  }
+}

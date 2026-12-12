@@ -2,7 +2,7 @@
 outstanding obligations). Scenarios 1 and 2 are in test_settlement_phase1.py and test_remittance_phase1.py."""
 
 import uuid
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest

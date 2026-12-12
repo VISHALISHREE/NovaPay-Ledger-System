@@ -7,7 +7,7 @@ from app.errors import ApiError
 from app.security import require_admin
 from fastapi import Body
 
-from app.services import external_reconciliation, report_service, reversal_report, snapshot_service
+from app.services import external_reconciliation, report_service, reversal_report, snapshot_service, upi_reconciliation
 from app.utils.dates import parse_bound
 from app.services.trial_balance_service import (
     generate_trial_balance, parse_as_of, reconcile_snapshots,
@@ -65,6 +65,17 @@ def reversal_summary(start_date: str | None = Query(default=None), end_date: str
     """All reversals in a period with reasons, plus gross vs net transaction volume per currency (spec A6.3)."""
     start, end = _period(start_date, end_date)
     return reversal_report.reversal_summary(db, start, end)
+
+
+@router.post("/reports/reconciliation/upi")
+def upi_reconciliation_report(body: dict = Body(...), db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    """Reconcile an NPCI UPI settlement file with the ledger in passes (key, time window, grouped), with an aged exceptions
+    queue (Part C case study 1). Body: {"items": [{"rrn", "amount", "currency", "direction": "IN"|"OUT", "timestamp"}],
+    "start_date"?, "end_date"?, "window_minutes"?}. Read-only; never posts a correction."""
+    start, end = _period(body.get("start_date"), body.get("end_date"))
+    report = upi_reconciliation.reconcile(db, body.get("items"), start, end, int(body.get("window_minutes", 15)))
+    db.rollback()
+    return report
 
 
 @router.post("/reports/reconciliation/external")

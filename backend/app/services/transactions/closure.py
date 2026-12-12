@@ -17,7 +17,7 @@ from pydantic import Field
 from sqlalchemy import text
 
 from app import integrations
-from app.errors import ApiError, business_rule, retryable_conflict
+from app.errors import business_rule, retryable_conflict
 from app.services.transactions.base import (
     BasePayload, BuiltTransaction, Currency, TransactionHandler, register,
 )

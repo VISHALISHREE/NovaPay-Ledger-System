@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Body, Depends, Header, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.errors import not_found, unauthenticated
+from app.errors import unauthenticated
 from app.security import authorize_journal, require_actor
 from app.services.transaction_executor import process_transaction, render_journal
 from app.services.transactions import REGISTRY

@@ -5,21 +5,20 @@ would shrink an ASSET wallet. We use credit_to_wallet_lines (ADR-006):
 Dr wallet / Cr SYS-1001 / Dr <expense or liability> / Cr 2001.
 """
 
-import re
 from datetime import datetime, timezone
 from decimal import Decimal
 
 from pydantic import Field
 
 from app import config
-from app.errors import ApiError, business_rule, not_found
+from app.errors import business_rule, not_found
 from app.services.transactions.base import (
     Amount, BasePayload, BuiltTransaction, Currency, TransactionHandler,
     register,
 )
 from app.services.transactions.common import (
     advisory_lock, balance_as_of, charge_lines, credit_to_wallet_lines,
-    end_of_day, fetch_one, ledger_count, ledger_sum, line, load_wallet,
+    fetch_one, ledger_count, ledger_sum, line, load_wallet,
     quantize, require_active, require_currency, require_privileged,
     system_account_id,
 )

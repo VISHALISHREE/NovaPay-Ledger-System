@@ -153,3 +153,35 @@ TCS_LRS_RATE = _decimal("NOVAPAY_TCS_LRS_RATE", "0.05")                         
 # (separate from the customer-side fee charged at payment time).
 SETTLEMENT_FEE_RATE = _decimal("NOVAPAY_SETTLEMENT_FEE_RATE", "0.005")        # 0.5% of the gross payments settled
 SETTLEMENT_GST_RATE = _decimal("NOVAPAY_SETTLEMENT_GST_RATE", "0.18")         # GST on the fee
+
+# Refund-ratio circuit breaker (Part C, case study 4): halt refunds when refunds/payments in the window exceed the ratio.
+REFUND_BREAKER_ENABLED = os.getenv("NOVAPAY_REFUND_BREAKER_ENABLED", "true").lower() == "true"
+REFUND_BREAKER_RATIO = _decimal("NOVAPAY_REFUND_BREAKER_RATIO", "0.75")
+REFUND_BREAKER_WINDOW_MINUTES = int(os.getenv("NOVAPAY_REFUND_BREAKER_WINDOW_MINUTES", "60"))
+REFUND_BREAKER_MIN_PAYMENTS = int(os.getenv("NOVAPAY_REFUND_BREAKER_MIN_PAYMENTS", "50"))
+REFUND_BREAKER_RETRY_AFTER = int(os.getenv("NOVAPAY_REFUND_BREAKER_RETRY_AFTER", "300"))
+
+# FX rounding monitor and liquidity early warning (Part C, case studies 2 and 5)
+FX_ROUNDING_ALERT_THRESHOLD = _decimal("NOVAPAY_FX_ROUNDING_ALERT_THRESHOLD", "1.0000")   # daily |sum of residues| in the target currency
+LIQUIDITY_CACHE_SECONDS = float(os.getenv("NOVAPAY_LIQUIDITY_CACHE_SECONDS", "2"))
+LIQUIDITY_MIN_OUTFLOW = _decimal("NOVAPAY_LIQUIDITY_MIN_OUTFLOW", "10000")
+LIQUIDITY_RUN_FRACTION = _decimal("NOVAPAY_LIQUIDITY_RUN_FRACTION", "0.40")
+LIQUIDITY_WARN_1H = _decimal("NOVAPAY_LIQUIDITY_WARN_1H", "3")
+LIQUIDITY_WARN_4H = _decimal("NOVAPAY_LIQUIDITY_WARN_4H", "2")
+LIQUIDITY_WARN_24H = _decimal("NOVAPAY_LIQUIDITY_WARN_24H", "1.5")
+LIQUIDITY_CRIT_1H = _decimal("NOVAPAY_LIQUIDITY_CRIT_1H", "5")
+LIQUIDITY_CRIT_4H = _decimal("NOVAPAY_LIQUIDITY_CRIT_4H", "4")
+LIQUIDITY_CRIT_24H = _decimal("NOVAPAY_LIQUIDITY_CRIT_24H", "3")
+LIQUIDITY_CHECK_SECONDS = int(os.getenv("NOVAPAY_LIQUIDITY_CHECK_SECONDS", "60"))
+
+# Regulatory ledger export (Part C case studies 3 and 5)
+EXPORT_MAX_ENTRIES = int(os.getenv("NOVAPAY_EXPORT_MAX_ENTRIES", "250000"))
+EXPORT_SIGNING_KEY = os.getenv("NOVAPAY_EXPORT_SIGNING_KEY") or None      # shared secret; unsigned exports when unset
+EXPORT_SIGNING_KEY_ID = os.getenv("NOVAPAY_EXPORT_SIGNING_KEY_ID", "default")
+
+# Journal-entry standardisation (Part C case study 1): off | warn | enforce
+POSTING_STANDARDS_MODE = os.getenv("NOVAPAY_POSTING_STANDARDS", "enforce").lower()
+
+# Third-party balance confirmations (Part C case study 3): pinned per-custodian keys, JSON {"custodian": {"key_id": "secret"}}
+CONFIRMATION_KEYS_JSON = os.getenv("NOVAPAY_CONFIRMATION_KEYS", "{}")
+CONFIRMATION_LARGE_THRESHOLD = _decimal("NOVAPAY_CONFIRMATION_LARGE_THRESHOLD", "1000000")

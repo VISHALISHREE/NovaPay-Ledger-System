@@ -5,12 +5,11 @@ POSTED entries up to that position and can always be re-verified against the
 ledger, which remains the source of truth.
 """
 
-from decimal import Decimal
 
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-from app.errors import ApiError, not_found
+from app.errors import not_found
 from app.services.report_service import f4
 
 

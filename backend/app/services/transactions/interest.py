@@ -18,7 +18,7 @@ from decimal import Decimal
 from pydantic import Field
 
 from app import config
-from app.errors import ApiError, business_rule, retryable_conflict
+from app.errors import business_rule, retryable_conflict
 from app.services.transactions.base import (
     BasePayload, BuiltTransaction, TransactionHandler, register,
 )

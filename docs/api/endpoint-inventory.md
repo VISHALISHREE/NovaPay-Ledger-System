@@ -59,6 +59,12 @@ the journal.
 | GET | `/api/v1/customers/{owner}/profile`, `.../lrs` | OWNER\|ADMIN | **P1** profile; LRS utilisation counter |
 | GET | `/api/v1/remittances/{journal_id}/receipt` | PARTICIPANT\|ADMIN | **P1** FEMA remittance receipt |
 | POST, GET | `/api/v1/settlements/runs`, `.../runs/{id}`, `.../runs/{id}/report.csv` | ADMIN | **P1** end-of-day merchant settlement run and report (scenario 1) |
+| POST | `/api/v1/reports/reconciliation/upi` | ADMIN | **P2** NPCI/UPI-style settlement-file reconciliation (Part C 1.4); read-only, never posts |
+| GET | `/api/v1/audit/export?from_date&to_date` | ADMIN | **P2** complete tamper-evident ledger export for a period, optionally HMAC-signed; verified offline by `scripts/ledger_export.py verify` (Part C 3.4/5.5) |
+| GET, POST | `/api/v1/admin/refund-breaker`, `.../refund-breaker/reset` | ADMIN | **P2** refund-ratio circuit breaker state / operator reset (Part C 4.4) |
+| GET, POST | `/api/v1/admin/liquidity`, `.../liquidity/check` | ADMIN | **P2** liquidity position, run-on-deposits early warning (Part C 5.1/5.4) |
+| GET, POST | `/api/v1/admin/fx-monitor`, `.../fx-monitor/run` | ADMIN | **P2** FX rounding-residue and liability-drift monitor (Part C 2.3/2.4) |
+| POST, GET | `/api/v1/confirmations`, `.../{id}`, `.../{id}/reviews` | ADMIN (submitter != reviewer) | **P2** signed third-party balance confirmations with maker-checker (Part C 3.2); never posts to the ledger |
 
 Phase 1 also adds responses to the transaction endpoints: **202** `QUEUED` (payment gateway down), **429** `RATE_LIMITED` (`Retry-After`), **503** (dependency unavailable or
 read-only mode). The authorisation matrix for the new endpoints is tested in the same test files as their behaviour (403 for a non-admin, 404 for a stranger).

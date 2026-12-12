@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: NovaPay Ledger API
   description: A double-entry financial ledger with an immutable audit trail.
-  version: 0.4.0
+  version: 0.5.0
 paths:
   /api/v1/health:
     get:
@@ -2382,6 +2382,398 @@ paths:
           nullable: true
       responses:
         '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/reconciliation/upi:
+    post:
+      tags:
+      - Reports
+      summary: Upi Reconciliation Report
+      description: 'Reconcile an NPCI UPI settlement file with the ledger in passes (key, time window,
+        grouped), with an aged exceptions
+
+        queue (Part C case study 1). Body: {"items": [{"rrn", "amount", "currency", "direction": "IN"|"OUT",
+        "timestamp"}],
+
+        "start_date"?, "end_date"?, "window_minutes"?}. Read-only; never posts a correction.'
+      operationId: upi_reconciliation_report_api_v1_reports_reconciliation_upi_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/audit/export:
+    get:
+      tags:
+      - Audit
+      summary: Export
+      description: 'Complete, tamper-evident export of the ledger for a period (regulatory request): every
+        entry in the contiguous
+
+        chain span of the period with its hash, the anchor, the chain head, a content digest and an optional
+        HMAC signature.
+
+        Verify offline with `python scripts/ledger_export.py verify FILE`.'
+      operationId: export_api_v1_audit_export_get
+      parameters:
+      - name: from_date
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+          description: First effective date (inclusive, UTC).
+          title: From Date
+        description: First effective date (inclusive, UTC).
+      - name: to_date
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+          description: Last effective date (inclusive, UTC).
+          title: To Date
+        description: Last effective date (inclusive, UTC).
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/refund-breaker:
+    get:
+      tags:
+      - Operations
+      summary: Refund Breaker Status
+      description: State of the refund-ratio circuit breaker and the current window ratio (derived from
+        the ledger).
+      operationId: refund_breaker_status_api_v1_admin_refund_breaker_get
+      parameters:
+      - name: currency
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 3
+          default: INR
+          title: Currency
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/refund-breaker/reset:
+    post:
+      tags:
+      - Operations
+      summary: Refund Breaker Reset
+      description: Close the refund-ratio breaker after an operator has investigated why refunds spiked.
+      operationId: refund_breaker_reset_api_v1_admin_refund_breaker_reset_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              default: {}
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/liquidity:
+    get:
+      tags:
+      - Operations
+      summary: Liquidity
+      description: Real-time liquidity position per currency (derived from the ledger, no batch lag) and
+        1h/4h/24h flows.
+      operationId: liquidity_api_v1_admin_liquidity_get
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/liquidity/check:
+    post:
+      tags:
+      - Operations
+      summary: Liquidity Check
+      description: Evaluate the early-warning thresholds now and raise operations alerts for any breach.
+      operationId: liquidity_check_api_v1_admin_liquidity_check_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/fx-monitor:
+    get:
+      tags:
+      - Operations
+      summary: Fx Monitor Report
+      description: 'FX holding discrepancy detection: liability drift (exact) and rounding residue (measured).
+        Read-only.'
+      operationId: fx_monitor_report_api_v1_admin_fx_monitor_get
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/fx-monitor/run:
+    post:
+      tags:
+      - Operations
+      summary: Fx Monitor Run
+      description: Same checks, raising operations alerts for any finding.
+      operationId: fx_monitor_run_api_v1_admin_fx_monitor_run_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/confirmations:
+    post:
+      tags:
+      - External confirmations
+      summary: Submit
+      description: 'Record a custodian balance confirmation for a system account. Body: custodian, key_id,
+        account_number, currency,
+
+        confirmed_balance, as_of_date, signature (HMAC-SHA256 over the canonical message, with the custodian''s
+        pinned key).
+
+        Forged/unverifiable confirmations are stored as REJECTED (and alert) rather than discarded. Never
+        posts to the ledger.'
+      operationId: submit_api_v1_confirmations_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/confirmations/{confirmation_id}:
+    get:
+      tags:
+      - External confirmations
+      summary: Get
+      operationId: get_api_v1_confirmations__confirmation_id__get
+      parameters:
+      - name: confirmation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Confirmation Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/confirmations/{confirmation_id}/reviews:
+    post:
+      tags:
+      - External confirmations
+      summary: Review
+      description: 'Maker-checker decision {"decision": "APPROVE"|"REJECT", "note"?}. The submitter cannot
+        review; a large balance needs
+
+        two distinct approvers.'
+      operationId: review_api_v1_confirmations__confirmation_id__reviews_post
+      parameters:
+      - name: confirmation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Confirmation Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '201':
           description: Successful Response
           content:
             application/json:

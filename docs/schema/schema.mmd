@@ -8,6 +8,20 @@ erDiagram
         char_3_ currency "NOT NULL"
         timestamptz created_at "NOT NULL"
     }
+    account_closures {
+        uuid closure_id "NOT NULL"
+        varchar_100_ owner_reference "NOT NULL"
+        varchar_20_ status "NOT NULL"
+        varchar_100_ requested_by "NOT NULL"
+        varchar_64_ bank_reference "NOT NULL"
+        jsonb steps "NOT NULL"
+        numeric payout_total
+        char_3_ payout_currency
+        uuid sweep_journal_id
+        jsonb final_statement
+        timestamptz started_at "NOT NULL"
+        timestamptz completed_at
+    }
     archive_cold_exports {
         uuid export_id "NOT NULL"
         uuid manifest_id "NOT NULL"
@@ -29,6 +43,25 @@ erDiagram
         char_64_ content_digest "NOT NULL"
         varchar_100_ archived_by "NOT NULL"
         timestamptz archived_at "NOT NULL"
+    }
+    balance_confirmations {
+        uuid confirmation_id "NOT NULL"
+        varchar_100_ custodian "NOT NULL"
+        varchar_100_ key_id "NOT NULL"
+        bigint account_id "NOT NULL"
+        char_3_ currency "NOT NULL"
+        numeric confirmed_balance "NOT NULL"
+        date as_of_date "NOT NULL"
+        char_64_ document_sha256 "NOT NULL"
+        varchar_200_ signature "NOT NULL"
+        varchar_20_ outcome "NOT NULL"
+        varchar_200_ reject_reason
+        numeric ledger_balance
+        numeric difference
+        bigint ledger_chain_position
+        boolean requires_two_approvals "NOT NULL"
+        varchar_100_ submitted_by "NOT NULL"
+        timestamptz received_at "NOT NULL"
     }
     balance_snapshot_lines {
         uuid snapshot_id "NOT NULL"
@@ -83,6 +116,39 @@ erDiagram
         varchar_100_ acknowledged_by "NOT NULL"
         timestamptz acknowledged_at "NOT NULL"
     }
+    confirmation_reviews {
+        uuid review_id "NOT NULL"
+        uuid confirmation_id "NOT NULL"
+        varchar_100_ reviewer "NOT NULL"
+        varchar_10_ decision "NOT NULL"
+        varchar_500_ note
+        timestamptz reviewed_at "NOT NULL"
+    }
+    customer_profiles {
+        varchar_100_ owner_reference "NOT NULL"
+        boolean kyc_verified "NOT NULL"
+        smallint kyc_tier "NOT NULL"
+        char_2_ residency_country "NOT NULL"
+        varchar_10_ pan
+        varchar_100_ updated_by "NOT NULL"
+        timestamptz updated_at "NOT NULL"
+    }
+    dead_letter_queue {
+        uuid dlq_id "NOT NULL"
+        uuid queue_id "NOT NULL"
+        varchar_100_ user_id "NOT NULL"
+        varchar_128_ idempotency_key "NOT NULL"
+        varchar_50_ transaction_type "NOT NULL"
+        jsonb request_body "NOT NULL"
+        varchar_40_ dependency "NOT NULL"
+        integer attempts "NOT NULL"
+        text last_error
+        varchar_12_ status "NOT NULL"
+        timestamptz dead_at "NOT NULL"
+        varchar_100_ resolved_by
+        timestamptz resolved_at
+        text resolution_note
+    }
     exchange_rate_snapshots {
         uuid snapshot_id "NOT NULL"
         char_3_ base_currency "NOT NULL"
@@ -104,6 +170,7 @@ erDiagram
         char_3_ currency "NOT NULL"
         varchar_20_ status "NOT NULL"
         timestamptz created_at "NOT NULL"
+        timestamptz closed_at
     }
     fx_conversions {
         uuid journal_id "NOT NULL"
@@ -132,14 +199,41 @@ erDiagram
         varchar_12_ status "NOT NULL"
         integer response_status
         jsonb response_body
-        varchar_10_ failure_class
-        boolean failure_retryable
-        boolean failure_class_backfilled "NOT NULL"
-
         uuid journal_id
         timestamptz created_at "NOT NULL"
         timestamptz updated_at "NOT NULL"
         timestamptz expires_at "NOT NULL"
+        varchar_10_ failure_class
+        boolean failure_class_backfilled "NOT NULL"
+        boolean failure_retryable
+    }
+    job_run_events {
+        bigint id "NOT NULL"
+        varchar_50_ job_name "NOT NULL"
+        date run_date "NOT NULL"
+        integer attempt "NOT NULL"
+        varchar_20_ event_type "NOT NULL"
+        varchar_100_ operator "NOT NULL"
+        text reason
+        varchar_10_ previous_status "NOT NULL"
+        integer previous_attempts "NOT NULL"
+        text previous_error
+        timestamptz created_at "NOT NULL"
+    }
+    job_runs {
+        bigint id "NOT NULL"
+        varchar_50_ job_name "NOT NULL"
+        date run_date "NOT NULL"
+        varchar_10_ status "NOT NULL"
+        varchar_12_ mode "NOT NULL"
+        integer attempts "NOT NULL"
+        varchar_100_ claimed_by
+        timestamptz started_at "NOT NULL"
+        timestamptz heartbeat_at "NOT NULL"
+        timestamptz finished_at
+        timestamptz next_retry_at
+        text error
+        jsonb result
     }
     journal_transactions {
         uuid journal_id "NOT NULL"
@@ -153,6 +247,11 @@ erDiagram
         timestamptz posted_at
         varchar_64_ request_id
         char_64_ request_hash
+        varchar_20_ source_channel
+    }
+    ledger_chain_guard {
+        bigint chain_position "NOT NULL"
+        varchar_255_ idempotency_key "NOT NULL"
     }
     ledger_chain_state {
         integer id "NOT NULL"
@@ -176,8 +275,8 @@ erDiagram
         char_64_ previous_hash
         jsonb metadata "NOT NULL"
         timestamptz created_at "NOT NULL"
-        varchar_255_ idempotency_key "NOT NULL"
         bigint chain_position "NOT NULL"
+        varchar_255_ idempotency_key "NOT NULL"
     }
     ledger_entries_archive {
         uuid entry_id "NOT NULL"
@@ -200,11 +299,123 @@ erDiagram
         bigint chain_position "NOT NULL"
         timestamptz archived_at "NOT NULL"
     }
+    ledger_entries_pre_partition {
+        uuid entry_id "NOT NULL"
+        uuid journal_id "NOT NULL"
+        bigint account_id "NOT NULL"
+        varchar_10_ entry_type "NOT NULL"
+        numeric amount "NOT NULL"
+        char_3_ currency "NOT NULL"
+        timestamptz effective_date "NOT NULL"
+        timestamptz posted_at "NOT NULL"
+        varchar_100_ created_by "NOT NULL"
+        varchar_50_ reference_type
+        uuid reference_id
+        text narrative
+        char_64_ hash
+        char_64_ previous_hash
+        jsonb metadata "NOT NULL"
+        timestamptz created_at "NOT NULL"
+        bigint chain_position "NOT NULL"
+        varchar_255_ idempotency_key "NOT NULL"
+    }
+    lrs_transfers {
+        uuid lrs_id "NOT NULL"
+        varchar_100_ owner_reference "NOT NULL"
+        uuid journal_id "NOT NULL"
+        varchar_7_ financial_year "NOT NULL"
+        char_7_ month_key "NOT NULL"
+        char_3_ currency "NOT NULL"
+        numeric foreign_amount "NOT NULL"
+        numeric usd_equivalent "NOT NULL"
+        numeric inr_amount "NOT NULL"
+        numeric tcs_amount "NOT NULL"
+        varchar_20_ purpose_code "NOT NULL"
+        timestamptz created_at "NOT NULL"
+    }
     merchants {
         varchar_40_ merchant_id "NOT NULL"
         varchar_100_ name "NOT NULL"
         char_4_ mcc "NOT NULL"
         varchar_12_ status "NOT NULL"
+        timestamptz created_at "NOT NULL"
+    }
+    ops_alerts {
+        uuid alert_id "NOT NULL"
+        varchar_10_ severity "NOT NULL"
+        varchar_40_ category "NOT NULL"
+        text message "NOT NULL"
+        jsonb details "NOT NULL"
+        varchar_200_ dedupe_key
+        varchar_14_ status "NOT NULL"
+        timestamptz created_at "NOT NULL"
+        varchar_100_ acknowledged_by
+        timestamptz acknowledged_at
+    }
+    payment_retry_queue {
+        uuid queue_id "NOT NULL"
+        varchar_100_ user_id "NOT NULL"
+        varchar_128_ idempotency_key "NOT NULL"
+        char_64_ request_hash "NOT NULL"
+        varchar_50_ transaction_type "NOT NULL"
+        jsonb request_body "NOT NULL"
+        varchar_40_ dependency "NOT NULL"
+        varchar_12_ status "NOT NULL"
+        integer attempts "NOT NULL"
+        integer max_attempts "NOT NULL"
+        timestamptz next_attempt_at "NOT NULL"
+        text last_error
+        uuid journal_id
+        timestamptz created_at "NOT NULL"
+        timestamptz updated_at "NOT NULL"
+        timestamptz completed_at
+    }
+    pending_refunds {
+        uuid refund_id "NOT NULL"
+        bigint account_id "NOT NULL"
+        uuid original_journal_id "NOT NULL"
+        numeric amount "NOT NULL"
+        char_3_ currency "NOT NULL"
+        varchar_40_ merchant_id
+        varchar_200_ reason "NOT NULL"
+        varchar_10_ status "NOT NULL"
+        varchar_100_ initiated_by "NOT NULL"
+        timestamptz initiated_at "NOT NULL"
+        varchar_100_ resolved_by
+        timestamptz resolved_at
+        uuid settlement_journal_id
+        text resolution_note
+    }
+    quarantined_entries {
+        uuid quarantine_id "NOT NULL"
+        uuid entry_id "NOT NULL"
+        bigint chain_position "NOT NULL"
+        uuid journal_id
+        varchar_40_ reason "NOT NULL"
+        text detail
+        varchar_12_ status "NOT NULL"
+        varchar_100_ detected_by "NOT NULL"
+        timestamptz detected_at "NOT NULL"
+        varchar_100_ released_by
+        timestamptz released_at
+        text release_note
+    }
+    remittance_receipts {
+        uuid receipt_id "NOT NULL"
+        varchar_40_ receipt_number "NOT NULL"
+        uuid journal_id "NOT NULL"
+        varchar_100_ owner_reference "NOT NULL"
+        jsonb document "NOT NULL"
+        char_64_ document_sha256 "NOT NULL"
+        timestamptz created_at "NOT NULL"
+    }
+    reversals {
+        uuid reversal_id "NOT NULL"
+        uuid original_transaction_id "NOT NULL"
+        uuid reversal_journal_id "NOT NULL"
+        varchar_255_ reversal_idempotency_key "NOT NULL"
+        text reason "NOT NULL"
+        varchar_100_ reversed_by "NOT NULL"
         timestamptz created_at "NOT NULL"
     }
     reward_points_ledger {
@@ -221,51 +432,94 @@ erDiagram
         timestamptz applied_at "NOT NULL"
         boolean baselined "NOT NULL"
     }
+    settlement_items {
+        uuid journal_id "NOT NULL"
+        varchar_8_ kind "NOT NULL"
+        uuid run_id "NOT NULL"
+        varchar_40_ merchant_id "NOT NULL"
+        char_3_ currency "NOT NULL"
+        numeric amount "NOT NULL"
+    }
+    settlement_lines {
+        uuid line_id "NOT NULL"
+        uuid run_id "NOT NULL"
+        varchar_40_ merchant_id "NOT NULL"
+        varchar_100_ merchant_name
+        char_3_ currency "NOT NULL"
+        numeric gross_amount "NOT NULL"
+        numeric returns_netted "NOT NULL"
+        numeric fee_amount "NOT NULL"
+        numeric gst_amount "NOT NULL"
+        numeric net_amount "NOT NULL"
+        varchar_16_ status "NOT NULL"
+        varchar_40_ settlement_reference
+        uuid journal_id
+        text detail
+        timestamptz created_at "NOT NULL"
+    }
+    settlement_runs {
+        uuid run_id "NOT NULL"
+        date run_date "NOT NULL"
+        varchar_12_ status "NOT NULL"
+        varchar_100_ started_by "NOT NULL"
+        timestamptz started_at "NOT NULL"
+        timestamptz completed_at
+        jsonb trial_balance_before
+        jsonb trial_balance_after
+        jsonb summary
+    }
     system_checks {
         varchar_50_ check_name "NOT NULL"
         varchar_20_ status "NOT NULL"
         text detail
         timestamptz checked_at "NOT NULL"
     }
-    job_runs {
-        bigint id "NOT NULL"
-        varchar_50_ job_name "NOT NULL"
-        date run_date "NOT NULL"
-        varchar_10_ status "NOT NULL"
-        varchar_12_ mode "NOT NULL"
-        integer attempts "NOT NULL"
-        varchar_100_ claimed_by
-        timestamptz started_at "NOT NULL"
-        timestamptz heartbeat_at "NOT NULL"
-        timestamptz finished_at
-        timestamptz next_retry_at
-        text error
-        jsonb result
-    }
-    job_run_events {
-        bigint id "NOT NULL"
-        varchar_50_ job_name "NOT NULL"
-        date run_date "NOT NULL"
-        integer attempt "NOT NULL"
-        varchar_20_ event_type "NOT NULL"
-        varchar_100_ operator "NOT NULL"
+    system_settings {
+        varchar_64_ key "NOT NULL"
+        varchar_200_ value "NOT NULL"
         text reason
-        varchar_10_ previous_status "NOT NULL"
-        integer previous_attempts "NOT NULL"
-        text previous_error
-        timestamptz created_at "NOT NULL"
+        varchar_100_ updated_by "NOT NULL"
+        timestamptz updated_at "NOT NULL"
     }
-    job_runs ||--o{ job_run_events : "job_name, run_date"
-    archive_manifests ||--o{ archive_cold_exports : "manifest_id"
-    balance_snapshot_sets ||--o{ balance_snapshot_lines : "snapshot_id"
-    financial_accounts ||--o{ balance_snapshots : "account_id"
+    transaction_lifecycle_events {
+        uuid event_id "NOT NULL"
+        uuid journal_id
+        varchar_100_ user_id "NOT NULL"
+        varchar_255_ idempotency_key "NOT NULL"
+        varchar_50_ transaction_type "NOT NULL"
+        varchar_16_ from_state
+        varchar_16_ to_state "NOT NULL"
+        text detail
+        timestamptz occurred_at "NOT NULL"
+    }
     account_catalog ||--o{ financial_accounts : "catalog_id"
-    journal_transactions ||--o{ fx_conversions : "journal_id"
+    archive_manifests ||--o{ archive_cold_exports : "manifest_id"
+    balance_confirmations ||--o{ confirmation_reviews : "confirmation_id"
+    balance_snapshot_sets ||--o{ balance_snapshot_lines : "snapshot_id"
     exchange_rate_snapshots ||--o{ fx_conversions : "snapshot_id"
+    financial_accounts ||--o{ balance_confirmations : "account_id"
+    financial_accounts ||--o{ balance_snapshots : "account_id"
     financial_accounts ||--o{ fx_conversions : "source_account_id"
     financial_accounts ||--o{ fx_conversions : "target_account_id"
-    journal_transactions ||--o{ idempotency_keys : "journal_id"
     financial_accounts ||--o{ ledger_entries : "account_id"
-    journal_transactions ||--o{ ledger_entries : "journal_id"
+    financial_accounts ||--o{ ledger_entries_pre_partition : "account_id"
+    financial_accounts ||--o{ pending_refunds : "account_id"
     financial_accounts ||--o{ reward_points_ledger : "account_id"
+    job_runs ||--o{ job_run_events : "job_name, run_date"
+    journal_transactions ||--o{ account_closures : "sweep_journal_id"
+    journal_transactions ||--o{ fx_conversions : "journal_id"
+    journal_transactions ||--o{ idempotency_keys : "journal_id"
+    journal_transactions ||--o{ ledger_entries : "journal_id"
+    journal_transactions ||--o{ ledger_entries_pre_partition : "journal_id"
+    journal_transactions ||--o{ lrs_transfers : "journal_id"
+    journal_transactions ||--o{ pending_refunds : "original_journal_id"
+    journal_transactions ||--o{ pending_refunds : "settlement_journal_id"
+    journal_transactions ||--o{ remittance_receipts : "journal_id"
+    journal_transactions ||--o{ reversals : "original_transaction_id"
+    journal_transactions ||--o{ reversals : "reversal_journal_id"
     journal_transactions ||--o{ reward_points_ledger : "journal_id"
+    journal_transactions ||--o{ settlement_items : "journal_id"
+    journal_transactions ||--o{ settlement_lines : "journal_id"
+    payment_retry_queue ||--o{ dead_letter_queue : "queue_id"
+    settlement_runs ||--o{ settlement_items : "run_id"
+    settlement_runs ||--o{ settlement_lines : "run_id"

@@ -28,9 +28,10 @@ Tests: `test_migrations_stage8.py` (ordering, checksums, clean build, idempotent
 statements against the ledger).
 
 ## Honest limits
-* The live-traffic proof covers **migration 020 only**, on a small table (about 500,000 synthetic entries), one run. It does not
-  prove zero downtime for other statements or at production scale. The additive-column migration (015) was **not** run under
-  load.
+* The original live-traffic proof covered migration 020 (index) on about 500,000 synthetic entries, one run. **Update (Phase 3):** an additive
+  column (migration 036, nullable `ADD COLUMN` on `journal_transactions`) was also applied under continuous load: 0 failed of 1,755 requests
+  with the Python load script and 0 failed of 1,100 with k6 (`docs/performance.md` 3.1-3.2). Each is one run on small data; none proves zero
+  downtime for other statements or at production scale.
 * Migration 019 (constraint `NOT VALID` then `VALIDATE` in one transaction) is a short-lock change, **not** online; its header
   was corrected after an early draft wrongly claimed otherwise (disclosed in `docs/migrations.md`).
 * The PDF names `007_add_new_column_online.sql` and `tests/load/migration-during-load.test.js`. Ours are

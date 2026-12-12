@@ -4,7 +4,6 @@ hash-chain quarantine + alerting, stale-PROCESSING cleanup, FX cached-rate fallb
 Every test restores global state (mode, breakers, providers, config) so the rest of the suite is unaffected."""
 
 import json
-import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -14,11 +13,10 @@ from sqlalchemy import text
 
 from app import config, integrations
 from app.database import SessionLocal
-from app.errors import ApiError
 from app.main import create_app
 from app.rate_limit import TokenBuckets
 from app.services import fx_service, ops_jobs, ops_service, quarantine_service, retry_queue
-from app.services.transaction_executor import process_transaction, stale_processing_keys
+from app.services.transaction_executor import stale_processing_keys
 from app.utils.circuit_breaker import CircuitBreaker
 from tests.conftest import new_key
 from tests.test_api_transactions import assert_balanced, balance, card_body, deposit_body, post, withdraw_body

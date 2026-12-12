@@ -3,7 +3,6 @@
 from datetime import timedelta
 from decimal import Decimal
 
-import pytest
 from sqlalchemy import text
 
 from app.database import SessionLocal

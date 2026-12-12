@@ -10,7 +10,6 @@ Migration tests run inside one transaction in a throwaway schema and always ROLL
 """
 
 import re
-import uuid
 from pathlib import Path
 
 import pytest

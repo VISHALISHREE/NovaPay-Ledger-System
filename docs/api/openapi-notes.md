@@ -25,3 +25,8 @@ code adds a response field, this file must be edited by hand.
 ## Phase 1 update (2026-12-12)
 
 `openapi.yaml` now documents 58 paths (31 added in Phase 1). The new paths were taken from the running application's own schema (`app.openapi()`), converted to OpenAPI 3.0 with the same mechanical rules as before (`anyOf [X, null]` -> `nullable`, numeric `exclusiveMinimum` -> boolean form), and merged into the existing hand-maintained file; the existing hand-written response schemas are untouched. The transaction endpoints gained the **202** (`QUEUED`), **429** and **503** responses. The merged file was validated as OpenAPI 3.0.3 with `@apidevtools/swagger-parser` (0 errors). Most new endpoints take a free-form JSON body (`schema: {}`), so their request shapes are described in `docs/part-b-scenarios.md` and `docs/api/endpoint-inventory.md`, not in the schema.
+
+
+## Phase 2 update (2026-12-12)
+
+`openapi.yaml` now documents **69 paths** (11 added in Phase 2: UPI reconciliation, audit export, refund breaker, liquidity, FX monitor, confirmations), version 0.5.0, merged from `app.openapi()` with the same mechanical OpenAPI 3.0 conversion. Validated with `@apidevtools/swagger-parser` (0 errors, OpenAPI 3.0.3). **Swagger UI rendering was checked in Phase 2** (previously unchecked): `swagger-ui-dist` loaded the spec in headless Microsoft Edge (Playwright) and rendered 72 operation blocks across 13 tags, with 0 error panels and 0 page errors (`docs/api/swagger-ui-render.png`). Note: that render verifies the file is displayable, not that every request body is described - the new endpoints take free-form JSON bodies, documented in their docstrings and in `docs/compliance/phase2-matrix.md`.

@@ -25,7 +25,6 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from app.database import SessionLocal
 from app.services import archive_service
 from app.services.audit_service import verify_chain
-from tests.conftest import new_key
 from tests.test_api_transactions import deposit_body, post
 
 ROOT = next(p for p in (Path(__file__).resolve().parents[2], Path(__file__).resolve().parents[1]) if (p / "migrations").is_dir())

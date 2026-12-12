@@ -34,7 +34,7 @@ from types import SimpleNamespace
 from sqlalchemy import text
 
 from app.errors import ApiError
-from app.services.audit_service import HASH_PREFIX_LEN, match_hash_format
+from app.services.audit_service import match_hash_format
 
 HOT_DAYS = 90
 WARM_YEARS = 7

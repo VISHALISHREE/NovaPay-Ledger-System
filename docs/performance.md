@@ -78,6 +78,46 @@ the `no-transaction` marker when it sat beyond line 10, so the migration failed 
 cannot run inside a transaction block" - the runner now errors on a misplaced marker and a test enforces it; (b)
 errors appeared in every phase (the `/dev/shm` defect above), unrelated to the migration.
 
+### 3.1 Phase 2: adding a column to the hottest table under load (Day 14 acceptance)
+
+Day 14 requires "a new column is added while the API serves traffic continuously" with "zero failed requests". Section 3 covered an index only.
+Phase 2 added `migrations/036_journal_source_channel.sql` (`ALTER TABLE journal_transactions ADD COLUMN source_channel VARCHAR(20)`, nullable, no default,
+`lock_timeout = 3s`) and applied it with `scripts/migrate.py up` at t = 15 s while `scripts/load_during_event.py` drove the real HTTP API
+(uvicorn on port 8199, **isolated test database `novapay_test`, never `novapay`**): 6 threads, same 40/30/20/10 mix, 40 s, 20 wallets.
+
+| Phase | Requests | Errors | p50 / p95 / p99 / max (ms) |
+|---|---:|---:|---|
+| before | 632 | 0 | 66.4 / 356.7 / 457.4 / 1438.5 |
+| during (1.01 s) | 43 | 0 | 65.3 / 321.7 / 401.5 / 401.5 |
+| after | 1080 | 0 | 68.4 / 314.5 / 387.0 / 418.8 |
+
+Result: 1,755 requests, **0 failed**, migration exit code 0 ("APPLYING 036 ... ok", 1.01 s). Limits of the claim: one run, a small database (~23k ledger rows),
+6 client threads; adding a nullable column without a default is catalogue-only in PostgreSQL 16, so this proves the technique and the runner, not that an
+arbitrary schema change is online. The Python test-suite equivalent of the continuous-load script is `scripts/load_during_event.py` (the specification's
+`tests/load/migration-during-load.test.js` maps to it; deviation D5 in `docs/compliance/phase1-matrix.md`).
+
+### 3.2 Phase 3: k6 load tests (Part E2 "k6 / Artillery / Locust - required for Day 7 and Day 14")
+
+Before Phase 3 the project had thread-based pytest tests and stdlib scripts but none of the tools the specification names. Phase 3 added k6 scripts in
+`backend/tests/load/` (`common.js`, `concurrent-withdrawal.js`, `concurrent-p2p.js`, `migration-during-load.js`), `scripts/load_seed.py` (creates funded
+wallets, refuses a database named `novapay`) and `scripts/load/run-migration-under-k6.sh`. All runs: `grafana/k6` in Docker against uvicorn on the host and an
+**isolated** PostgreSQL 16 container (`np-p1-db`); raw results in `docs/benchmarks/k6_phase3.json`.
+
+```bash
+python scripts/load_seed.py seed.json --wallets 1 --balance 10000          # withdrawal; use --wallets 2 --balance 5000 for p2p
+docker run --rm -v <seed dir>:/seed -v <repo>/backend/tests/load:/load -e BASE_URL=http://host.docker.internal:8199 -e SEED=/seed/seed.json \
+    grafana/k6 run /load/concurrent-withdrawal.js          # or concurrent-p2p.js
+```
+
+| Script (acceptance) | Result | Thresholds |
+|---|---|---|
+| `concurrent-withdrawal.js` - 50 concurrent INR 500 withdrawals, balance INR 10,000 (Day 7) | **20 x 201, 30 x 422 INSUFFICIENT_BALANCE, 0 other**; final balance exactly 0 (teardown check) | all passed (k6's own `http_req_failed` counts the 30 expected 422s as "failed"; that metric is not used here) |
+| `concurrent-p2p.js` - 20 concurrent transfers between the same two accounts, half each way (Day 7) | **20 x 201, 0 failed**; both balances restored (teardown check); p95 2.1 s with 20 simultaneous requests | all passed |
+| `migration-during-load.js` + `run-migration-under-k6.sh` - 6 VUs for 40 s while `migrate.py up` applied 036 at t = 15 s on a database held at 035 (Day 14) | **1,100 requests, 0 failed, 1,100/1,100 checks passed**; p50 92 ms, p95 570 ms, max 742 ms; migration 036 applied | `http_req_failed rate==0` and `checks rate==1` both passed |
+
+Limits: single runs on a development machine and a small database; the 50-withdrawal figure is the same acceptance the pytest test asserts
+(`test_50_concurrent_withdrawals_exactly_20_succeed`), now also demonstrated with the named tool. k6 was not run as part of the CI workflow.
+
 ## 4. Locks, pooling and long transactions
 * Lock order is fixed: accounts (sorted ids) then the chain row. Handlers must lock every account they write FK
   rows to (`extra_lock_ids`). Derived tables carry no FK to `financial_accounts` (migration 017).

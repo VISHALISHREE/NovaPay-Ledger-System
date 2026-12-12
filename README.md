@@ -68,11 +68,11 @@ client / gateway -> [AuthMiddleware: header | jwt] -> routes -> executor -> hand
 | FX rates, exposure, report-only revaluation job | `fx_service.py`, `fx_revaluation_report.py` |
 | Archival: warm partitions, cold CSV / optional Parquet export, verify, restore | `archive_service.py`, `scripts/archive_partition.py`, `scripts/manage_partitions.py` |
 | Scheduler (opt-in jobs, duplicate-guarded, operator retry audit) | `scheduled_jobs.py`, `scripts/scheduler.py` |
-| Migrations and seeds | `migrations/` (35 files: 001–034 plus 001a), `seeds/`, `scripts/migrate.py` |
+| Migrations and seeds | `migrations/` (37 files: 001–036 plus 001a), `seeds/`, `scripts/migrate.py` |
 
 **Data tiers:** hot `ledger_entries` (authority) -> verified monthly-partitioned copy `ledger_entries_archive` ->
 cold exports (gzip CSV, optional Parquet). See `docs/architecture/overview.md`, `docs/archival.md`, ADR-003.
-Architecture decisions: `docs/architecture/ADR-001` ... `ADR-008`. Schema: `docs/schema/schema.md` and `schema.mmd` (through migration 026).
+Architecture decisions: `docs/architecture/ADR-001` ... `ADR-010`. Schema: `docs/schema/schema.md`, `schema.mmd` and the exported diagram `schema.png` (42 tables, generated from a database with all 37 migration files applied by `scripts/dev/gen_schema_diagram.py`).
 
 ## 3. Double-entry accounting workflow
 1. A client calls `POST /api/v1/transactions` with a transaction type, amount, currency, accounts and an optional `X-Idempotency-Key`.
@@ -102,7 +102,7 @@ Lock order is fixed: **accounts (sorted) -> chain row**. Derived tables carry no
 Throughput is bounded (~20-25 postings/s on the development machine) because every posting serialises on the chain row; the specification's "Speed Demon" target (p99 < 100 ms) is **not met**.
 
 ## 5. API overview
-Base path `/api/v1`. Machine-readable contract: `docs/api/openapi.yaml` (OpenAPI 3.0.3, 26 `/api/v1` paths plus `/`); live docs at `/docs` in development.
+Base path `/api/v1`. Machine-readable contract: `docs/api/openapi.yaml` (OpenAPI 3.0.3, 69 paths; Swagger UI rendering verified in Phase 2); live docs at `/docs` in development.
 Per-endpoint authorisation policy: `docs/api/endpoint-inventory.md`.
 
 | Group | Endpoints |
@@ -113,7 +113,10 @@ Per-endpoint authorisation policy: `docs/api/endpoint-inventory.md`.
 | Trial balance | `GET /trial-balance`, `/trial-balance/reconciliation`, `/trial-balance/reconciliation/runs` |
 | Reports | `GET /reports/income-statement`, `/balance-sheet`, `/account-balances`, `/snapshots`, `/snapshots/{id}`, `/snapshots/{id}/verify`, `/currency-exposure` |
 | FX | `GET /fx/rates`, `/fx/rates/current`, `/fx/rates/{snapshot_id}`, `/fx/conversions/{journal_id}` |
-| Audit (admin) | `GET /audit/verify`, `GET /audit/anomalies` |
+| Audit (admin) | `GET /audit/verify`, `GET /audit/anomalies`, `GET /audit/export` (tamper-evident period export) |
+| Part C controls (admin) | `POST /reports/reconciliation/upi`, `GET/POST /admin/refund-breaker[/reset]`, `GET /admin/liquidity`, `POST /admin/liquidity/check`, `GET /admin/fx-monitor`, `POST /admin/fx-monitor/run`, `POST /confirmations`, `GET /confirmations/{id}`, `POST /confirmations/{id}/reviews` |
+
+The other groups added in Phase 1 (transaction lifecycle, operations, loans, account closure, pending refunds, customers/remittances, settlement) are listed in `docs/api/endpoint-inventory.md`.
 
 Posting requests accept `X-Idempotency-Key` (`:` is not allowed in client keys) and identify the caller with `X-User-Id` (header mode) or a bearer JWT (jwt mode). Errors use stable codes (`TXN_xxxx`).
 
@@ -146,14 +149,14 @@ Scheduled jobs (UTC, opt-in): `eod_trial_balance` 23:55, `hash_chain_verificatio
 `docker compose --profile scheduler up -d scheduler` after setting `NOVAPAY_SCHEDULER_JOBS`. See `docs/deployment.md`.
 
 ## 8. Database migrations
-Forward-only, ordered, checksummed SQL files in `migrations/` (35 files: numbered `001`–`034`, plus `001a_create_journal_transactions.sql`; the highest number is 034); applied versions and checksums are recorded in `schema_migrations`.
+Forward-only, ordered, checksummed SQL files in `migrations/` (37 files: numbered `001`–`036`, plus `001a_create_journal_transactions.sql`; the highest number is 036); applied versions and checksums are recorded in `schema_migrations`.
 ```bash
 python scripts/migrate.py status          # applied / pending / checksum drift
 python scripts/migrate.py up [--seed]     # apply pending migrations (and idempotent seeds)
 ```
 Inventory with purpose and rollback notes: `docs/migrations.md`; strategy: ADR-004. Migrations 021-026 add the status view, idempotency failure class/retryability,
 `job_runs`, `job_run_events` and `journal_transactions.request_hash` (write-once trigger); 027-034 (Phase 1) add UUID v7 defaults, resilience tables, the persisted
-lifecycle and `reversals`, **native monthly partitioning of the live ledger (ADR-009)**, account closure, LRS/remittance, merchant settlement and contra account types.
+lifecycle and `reversals`, **native monthly partitioning of the live ledger (ADR-009)**, account closure, LRS/remittance, merchant settlement and contra account types; 035-036 (Phase 2) add append-only third-party balance confirmations and an online-added nullable `journal_transactions.source_channel`.
 Never edit an applied migration; add a new one.
 
 ## 9. Testing and coverage
@@ -165,6 +168,10 @@ docker compose --profile test run --no-deps --rm tests      # migrations + full 
 Host run (PowerShell): set `DATABASE_URL=postgresql+psycopg://novapay:<password>@127.0.0.1:5434/novapay_test`, then `cd backend; python -m pytest tests -q`
 (pyarrow-dependent Parquet tests need the Docker image; a handful of tests that need the docker CLI, git or the compose file are skipped on the host).
 Tests never touch the main `novapay` database. Stress/load tests are part of the suite; set `NOVAPAY_STRESS_REPORT=<file>` to capture timings.
+
+**Load tests (k6, Part E2):** `backend/tests/load/concurrent-withdrawal.js` (50 concurrent withdrawals: exactly 20 succeed), `concurrent-p2p.js` (20 concurrent transfers, no deadlock) and `migration-during-load.js` (continuous load while a migration is applied; `scripts/load/run-migration-under-k6.sh`). Seed wallets with `scripts/load_seed.py` (refuses the live `novapay` database), run with `docker run grafana/k6`; commands and measured results are in `docs/performance.md` section 3.2.
+
+**Lint and hooks:** `ruff check backend scripts` (rules in `ruff.toml`), `.pre-commit-config.yaml` (ruff, unit tests, Conventional Commits).
 
 Measured results, command, timestamp, skipped tests and scope of the coverage report: `docs/coverage/README.md` (HTML report `docs/coverage/html/index.html`, data `docs/coverage/coverage.json`).
 Real process-kill crash-recovery evidence: `docs/crash-recovery-evidence.md`.

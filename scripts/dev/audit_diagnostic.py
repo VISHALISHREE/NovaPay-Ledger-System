@@ -1,4 +1,3 @@
-from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.services.audit_service import verify_ledger_integrity

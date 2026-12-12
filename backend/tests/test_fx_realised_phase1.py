@@ -4,14 +4,12 @@ import random
 from datetime import date, timedelta
 from decimal import Decimal
 
-import pytest
 from sqlalchemy import text
 
-from app import config
 from app.database import SessionLocal
 from app.services import fx_realised, scheduled_jobs as jobs, scheduler_service as svc
 from app.services import transaction_executor as ex
-from tests.test_api_transactions import assert_balanced, balance, deposit_body, post
+from tests.test_api_transactions import assert_balanced, balance
 from tests.test_fx import convert, put_rate
 from tests.test_transaction_types import ADMIN, tx
 

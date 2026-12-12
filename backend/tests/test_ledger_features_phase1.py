@@ -2,7 +2,7 @@
 (A6.3), after-hours / unusual-account anomaly heuristics (A6.3, Part C CS3)."""
 
 import itertools
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -11,10 +11,10 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app import config
 from app.database import SessionLocal
-from app.services import external_reconciliation, lifecycle, reversal_report
+from app.services import lifecycle, reversal_report
 from app.services.anomaly_service import detect_anomalies
 from tests.conftest import new_key
-from tests.test_api_transactions import assert_balanced, balance, deposit_body, p2p_body, post, withdraw_body
+from tests.test_api_transactions import deposit_body, post, withdraw_body
 from tests.test_transaction_types import ADMIN
 
 

@@ -30,6 +30,21 @@ def _parse_bound(value: str | None, name: str, end_of_day: bool):
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
+@router.get("/export")
+def export(
+    from_date: date = Query(description="First effective date (inclusive, UTC)."),
+    to_date: date = Query(description="Last effective date (inclusive, UTC)."),
+    actor: str = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Complete, tamper-evident export of the ledger for a period (regulatory request): every entry in the contiguous
+    chain span of the period with its hash, the anchor, the chain head, a content digest and an optional HMAC signature.
+    Verify offline with `python scripts/ledger_export.py verify FILE`."""
+    from app import config
+    from app.services import ledger_export
+    return ledger_export.build_export(db, from_date, to_date, config.EXPORT_SIGNING_KEY, config.EXPORT_SIGNING_KEY_ID)
+
+
 @router.get("/verify")
 def verify(
     start_date: str | None = Query(default=None, description=(

@@ -9,7 +9,7 @@ from sqlalchemy import text
 from app import config
 from app.errors import ApiError, business_rule, not_found, validation_error
 from app.services.transactions.common import system_account_id
-from app.utils.circuit_breaker import CircuitBreaker, CircuitOpenError
+from app.utils.circuit_breaker import CircuitBreaker
 
 EIGHT = Decimal("0.00000001")
 fx_provider_breaker = CircuitBreaker(

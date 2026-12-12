@@ -1,6 +1,5 @@
 """Stage 1: API, handler registry, types 1-4, errors, idempotency."""
 
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 

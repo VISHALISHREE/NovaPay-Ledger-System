@@ -8,7 +8,6 @@ from sqlalchemy import text
 
 from app.database import SessionLocal
 from app.services.ledger_service import post_transaction
-from tests.test_api_transactions import balance
 
 D = Decimal
 ADMIN = "ADMIN:ops"

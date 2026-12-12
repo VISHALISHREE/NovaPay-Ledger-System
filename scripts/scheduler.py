@@ -21,7 +21,7 @@ import json
 import logging
 import sys
 import time
-from datetime import date, datetime, timezone
+from datetime import date
 
 from _cli_common import parse_as_of, require_database_url
 

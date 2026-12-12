@@ -9,7 +9,6 @@ from sqlalchemy import text
 
 from app.database import SessionLocal
 from app.services.audit_service import verify_chain
-from app.services.transactions.base import TransactionHandler
 from app.services.transactions.campaigns import GrantPayload, RewardGrantHandler
 from app.services.transactions.base import get_handler
 from tests.test_api_transactions import deposit_body, post

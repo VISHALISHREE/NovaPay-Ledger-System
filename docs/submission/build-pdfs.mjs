@@ -36,10 +36,12 @@ const SUPP_NAME = `${PROJECT}_${AUTHOR}_SupportingEvidence`;
 const MAIN_SECTIONS = [
   { group: 'Day 1-15 overview', id: 'map', label: 'Days 1-15 - Deliverables and evidence map', generated: 'map', wide: true },
   { file: 'README.md', pageBreak: true, label: 'Days 1, 7, 15 - README: overview, architecture, concurrency model, API overview, setup' },
+  { group: 'Compliance matrices (Parts A-F)', file: 'docs/compliance/final-matrix.md', label: 'Days 1-15 and Parts A-F - Final compliance matrix', wide: true },
+  { file: 'docs/compliance/phase2-matrix.md', label: 'Parts C and D - Phase 2 matrix and verification run', wide: true },
   { group: 'Day 15 - Final documentation', file: 'docs/reviews/final-review.md', label: 'Day 15 - Final review and retrospective' },
   { file: 'docs/submission-notes.md', label: 'Day 15 - Submission notes: deliberate errors, deviations, not implemented' },
   { file: 'docs/compliance-tracker.md', label: 'Days 11-15 - Compliance tracker (scheduler, FX report, crash recovery, Parquet)' },
-  { file: 'docs/coverage/README.md', label: 'Days 10, 15 - Test and coverage report (measured 2026-12-11)' },
+  { file: 'docs/coverage/README.md', label: 'Days 10, 15 - Test and coverage report (Phase 3 run: 974 passed, 95.21 %)' },
   { group: 'Phase reviews and release record', file: 'docs/reviews/phase1-checklist.md', label: 'Days 1-5 - Phase 1 self-assessment checklist' },
   { file: 'docs/reviews/phase2-review.md', label: 'Day 10 - Phase 2 review' },
   { file: 'docs/release/final-release-report.md', label: 'Day 15 - Final release verification report (historical, 2026-12-05)' },
@@ -53,10 +55,12 @@ const SUPP_SECTIONS = [
   { file: 'docs/architecture/ADR-006-wallet-model-and-fee-recognition.md', label: 'Days 3, 8 - ADR-006 Wallet model and fee recognition' },
   { file: 'docs/architecture/ADR-007-unrealised-fx-account-4020.md', label: 'Day 6 - ADR-007 Unrealised FX account 4020' },
   { file: 'docs/architecture/ADR-008-transaction-lifecycle-and-entry-status.md', label: 'P1 stages - ADR-008 Lifecycle, entry status, scheduler, crash recovery' },
+  { file: 'docs/architecture/ADR-009-live-ledger-partitioning.md', label: 'Day 13 - ADR-009 Partitioning the live ledger' },
+  { file: 'docs/architecture/ADR-010-resilience-and-degradation.md', label: 'Day 7, 14 - ADR-010 Resilience and degradation' },
   { file: 'docs/architecture/overview.md', label: 'Day 15 - Architecture overview' },
   { file: 'docs/architecture/audit.md', label: 'Day 11 - Audit design' },
-  { group: 'Schema, migrations and archival', file: 'docs/schema/schema.md', label: 'Days 2-14 - Database schema (ER diagram through migration 026; migrations 027-034 described in the note)', erSplit: true },
-  { file: 'docs/migrations.md', label: 'Day 14 - Migration guide (35 migration files)' },
+  { group: 'Schema, migrations and archival', file: 'docs/schema/schema.md', label: 'Days 2-14 - Database schema (ER diagram of all 42 tables, migrations 001-036)', erSplit: true },
+  { file: 'docs/migrations.md', label: 'Day 14 - Migration guide (37 migration files)' },
   { file: 'docs/archival.md', label: 'Day 13 - Archival, cold export (CSV and Parquet), restore' },
   { group: 'API, reporting and security', file: 'docs/api/endpoint-inventory.md', label: 'Days 5, 15 - API endpoint authorisation inventory' },
   { file: 'docs/api/openapi-notes.md', label: 'Day 5 - OpenAPI export notes' },
@@ -77,6 +81,9 @@ const SUPP_SECTIONS = [
   { file: 'docs/incident-responses/ledger-integrity-failure.md', label: 'Day 11 - Runbook: ledger integrity failure' },
   { file: 'docs/incident-responses/chain-gap-and-archive-failures.md', label: 'Day 13 - Runbook: chain gap and archive failures' },
   { group: 'Part C case studies', file: 'docs/case-studies/part-c-analysis.md', label: 'Part C - Case study analysis' },
+  { group: 'Phase 1 records (Parts A and B)', file: 'docs/compliance/phase1-matrix.md', label: 'Parts A and B - Phase 1 compliance matrix', wide: true },
+  { file: 'docs/part-b-scenarios.md', label: 'Part B - Scenarios 1-4 (settlement, remittance, loan, closure)' },
+  { file: 'docs/compliance/regulatory-mapping.md', label: 'Part B - Regulatory mapping' },
 ];
 
 // --------------------------------------------------------------------------------------------------------------
@@ -176,6 +183,33 @@ const EVIDENCE = [
     status: 'Partly done: see matrix', note: '886 passed, 0 failed, 8 skipped; 95% coverage; hash chain VERIFIED over 22,227 entries; OpenAPI 3.0.3 with 58 paths. NOT met: the Speed Demon target (p99 7,108 ms at 100 users). The CI workflow is written but has never been executed. The payment gateway, bank-transfer API and FX provider are simulated. S3 / Athena is unavailable. Migrations 021-034 are not applied to the main novapay database. These PDFs have not been regenerated for Phase 1.' },
 ];
 
+// Phase 3 overrides: the rows above were written in earlier phases; these replace the status/notes (and add pdf/ref lists) that changed.
+const setRow = (day, patch) => Object.assign(EVIDENCE.find((r) => r.day === day), patch);
+const PH3 = 'Phase 3 (2026-12-12), clean copy of the working tree: 974 passed, 0 failed, 8 skipped, 95.21% line coverage of app/, 37 migrations, hash chain VERIFIED over 22,455 entries';
+setRow('1', { note: 'Files are named differently from the spec (001_create_accounts.sql, seeds/financial_accounts.sql); layout deviation D5. Phase 3: `docker compose up --build` from a clean copy of the working tree migrated all 37 files, seeded and started healthy (health reports schema_migrations_applied 37); the earlier 2026-12-11/12 clean-clone run (27 migrations) is kept as history.' });
+setRow('5', { note: 'openapi.yaml (OpenAPI 3.0.3, 69 paths) is referenced, not embedded in the PDFs. It validates with swagger-parser (0 errors) and, checked in Phase 3, renders in Swagger UI (swagger-ui-dist in headless Edge: 72 operations, 13 tags, 0 errors; docs/api/swagger-ui-render.png). Mechanical conversion of the generated 3.1 document plus hand-written transaction schemas (D7).' });
+setRow('7', { ref: [...EVIDENCE.find((r) => r.day === '7').ref, 'backend/tests/load/concurrent-withdrawal.js', 'backend/tests/load/concurrent-p2p.js', 'backend/tests/load/common.js', 'scripts/load_seed.py', 'docs/benchmarks/k6_phase3.json'],
+  note: 'Pytest: test_50_concurrent_withdrawals_exactly_20_succeed and test_20_concurrent_p2p_to_one_receiver_and_ring_without_deadlock (test_stress_stage8.py). Phase 3 added the k6 scripts the specification names (backend/tests/load/): 50 concurrent withdrawals gave 20 x 201, 30 x INSUFFICIENT_BALANCE, 0 other and a final balance of exactly 0; 20 concurrent P2P transfers gave 20 x 201 with both balances restored. Isolated database only.' });
+setRow('10', { note: PH3 + ' (docs/coverage/README.md; HTML and JSON exports regenerated). The phase 2 review and the release report quote older figures and are marked historical.' });
+setRow('13', { note: 'Migration 030 (ADR-009) converts ledger_entries to native monthly range partitioning, tested on a populated database with rollback; it is NOT applied to the main novapay database (still at 020). Detach is implemented and tested for COLD (7 years or older), exported months only (data kept as a table); hot and warm months are deliberately refused because detaching them would break derived balances and chain verification. Export and detach are two commands (export-cold, then manage_partitions detach). Cold export is gzip CSV or optional Parquet on local disk; there is no S3 / Athena object store.' });
+setRow('14', { status: 'Done', ref: [...EVIDENCE.find((r) => r.day === '14').ref, 'migrations/035_balance_confirmations.sql', 'migrations/036_journal_source_channel.sql', 'backend/tests/load/migration-during-load.js', 'scripts/load/run-migration-under-k6.sh', 'docs/benchmarks/zero_downtime_add_column_phase2.json', 'docs/benchmarks/k6_phase3.json'],
+  note: 'All 37 migration files (001-036 plus 001a) apply cleanly in sequence on an isolated database (clean-copy run) and 035/036 were applied to a populated disposable database with the ledger hash digest unchanged, rollback and re-apply verified. Day 14 acceptance is demonstrated: migration 036 (nullable ADD COLUMN on journal_transactions) was applied under continuous load with 0 failed requests of 1,755 (Python load script) and 0 failed of 1,100 (k6 migration-during-load.js). Limits: one run each on a small database; the index migration 020 run is also kept.' });
+setRow('15', { status: 'Done except author and owner actions', note: PH3 + '. Clean-copy `docker compose up` and `docker compose --profile test run tests` passed. Not done: the author\'s personal AI-acknowledgement declaration, the repository commit/remote/transfer (no remote exists), and a GitHub Actions run of the CI workflow. The copy was of the uncommitted tree and should be repeated from a real clone after the owner commits.' });
+setRow('P1/P2', { note: 'Migrations 021-036 are applied to isolated/test databases only; the main novapay database is still at 020. The scheduler jobs are opt-in; the nightly FX revaluation posting job exists but is opt-in.' });
+setRow('Phase 1', { note: 'Phase 1 run: 886 passed, 0 failed, 8 skipped; 95% coverage; hash chain VERIFIED over 22,227 entries; OpenAPI 58 paths (since extended). NOT met: the optional Speed Demon target (p99 7,108 ms at 100 users). The payment gateway, bank-transfer API and FX provider are simulated. S3 / Athena is unavailable. Migrations 021-036 are not applied to the main novapay database.' });
+EVIDENCE.push(
+  { day: 'Phase 2', topic: 'Parts C and D completion (2026-12-12)',
+    spec: 'Case-study functionality (refund breaker, FX monitor, liquidity, export, UPI reconciliation, posting standards, signed confirmations) and Part D day-by-day verification.',
+    pdf: ['docs/compliance/phase2-matrix.md', 'docs/case-studies/part-c-analysis.md'],
+    ref: ['migrations/035_balance_confirmations.sql', 'migrations/036_journal_source_channel.sql', S('refund_breaker.py'), S('fx_monitor.py'), S('liquidity_service.py'), S('liquidity_stress.py'), S('ledger_export.py'), S('upi_reconciliation.py'), S('posting_standards.py'), S('balance_confirmations.py'), 'scripts/ledger_export.py', 'scripts/liquidity_stress.py', T('test_part_c_case_studies_phase2.py'), T('test_part_c_monitoring_phase2.py'), T('test_part_c_export_phase2.py'), T('test_part_c_upi_reconciliation_phase2.py'), T('test_part_c_posting_standards_phase2.py'), T('test_part_c_confirmations_phase2.py')],
+    status: 'Done with limits', note: 'Not built (proposals): the 10,000 withdrawals per minute throughput target (not mandatory: the PDF asks to describe the mechanisms), automatic rounding-residue posting, asymmetric signatures and external anchoring. Confirmations and exports are signed with HMAC (shared secret).' },
+  { day: 'Phase 3', topic: 'Parts E and F and final verification (2026-12-12)',
+    spec: 'Tools and quality (Docker, pinned runtimes, k6 load tests, linting, pre-commit, CI, coverage exports, schema diagram) and the submission package.',
+    pdf: ['docs/compliance/final-matrix.md', 'docs/coverage/README.md', 'docs/performance.md'],
+    ref: ['backend/Dockerfile', 'docker-compose.yml', 'ruff.toml', '.pre-commit-config.yaml', '.github/workflows/ci.yml', 'docs/schema/schema.png', 'docs/schema/schema.mmd', 'scripts/dev/gen_schema_diagram.py', 'scripts/dev/run_unit_tests.py', 'docs/coverage/coverage.json', 'docs/coverage/html/index.html', 'docs/benchmarks/k6_phase3.json'],
+    status: 'Done except external actions', note: 'Not done: GitHub Actions execution, branch protection, repository transfer (no remote; owner authorisation), Conventional Commits for the 16 older commits (history preserved), Black-style formatting.' },
+);
+
 // --------------------------------------------------------------------------------------------------------------
 // helpers
 // --------------------------------------------------------------------------------------------------------------
@@ -255,6 +289,12 @@ function splitEr(code) {
     ['Scheduled jobs: job_run_events', ['job_run_events']],
     ['System checks, migrations and billers', ['system_checks', 'schema_migrations', 'billers']],
     ['Reference data: campaigns and merchants', ['campaigns', 'merchants']],
+    ['Transaction lifecycle and reversals (migration 029)', ['transaction_lifecycle_events', 'reversals']],
+    ['Customers, remittance, closure and pending refunds (migrations 031-033)', ['customer_profiles', 'lrs_transfers', 'remittance_receipts', 'account_closures', 'pending_refunds']],
+    ['Merchant settlement (migration 033)', ['settlement_runs', 'settlement_lines', 'settlement_items']],
+    ['Operations and resilience (migrations 027-028)', ['ops_alerts', 'payment_retry_queue', 'dead_letter_queue', 'quarantined_entries', 'system_settings']],
+    ['Live-ledger partitioning support (migration 030)', ['ledger_chain_guard', 'ledger_entries_pre_partition']],
+    ['Third-party balance confirmations (migration 035)', ['balance_confirmations', 'confirmation_reviews']],
   ];
   const known = new Set(groups.flatMap((g) => g[1]));
   const unknown = Object.keys(blocks).filter((n) => !known.has(n));

@@ -22,10 +22,10 @@ from app.database import SessionLocal
 from app.services import report_service, snapshot_service
 from app.services.trial_balance_service import reconcile_snapshots
 from tests.conftest import new_key
-from tests.test_api_transactions import assert_balanced, balance, deposit_body, p2p_body, post
+from tests.test_api_transactions import balance, deposit_body, p2p_body, post
 from tests.test_fx import put_rate
 from tests.test_refunds import pay, refund
-from tests.test_transaction_types import ADMIN, make_campaign, qr, tx
+from tests.test_transaction_types import ADMIN, make_campaign, tx
 
 A = {"X-User-Id": ADMIN}
 D = Decimal

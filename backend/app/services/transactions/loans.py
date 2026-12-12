@@ -23,13 +23,13 @@ from uuid import UUID
 from pydantic import Field, field_validator
 
 from app import config
-from app.errors import ApiError, business_rule, retryable_conflict, not_found
+from app.errors import business_rule, retryable_conflict, not_found
 from app.services.transactions.base import (
     Amount, BasePayload, BuiltTransaction, Currency, TransactionHandler,
     register, _reject_float,
 )
 from app.services.transactions.common import (
-    add_months, check_limit, fetch_one, ledger_count, ledger_sum, line,
+    add_months, check_limit, fetch_one, ledger_sum, line,
     load_wallet, quantize, require_active, require_currency, require_owner,
     system_account_id, today_utc,
 )

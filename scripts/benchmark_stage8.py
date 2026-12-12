@@ -15,7 +15,6 @@ unless --i-know-this-is-disposable is given.
 import argparse
 import json
 import statistics
-import sys
 import time
 from datetime import datetime, timezone
 

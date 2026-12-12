@@ -135,7 +135,7 @@ def p2p_body(sender, recipient, amount="100.00"):
 
 
 def bill_body(account_id, biller_id, reference, amount="250.00"):
-    from datetime import date, datetime, timedelta, timezone
+    from datetime import datetime, timedelta, timezone
     due = (datetime.now(timezone.utc).date() + timedelta(days=5)).isoformat()
     return {"transaction_type": "BILL_PAYMENT", "payload": {"account_id": account_id, "biller_id": biller_id,
             "bill_reference": reference, "amount": amount, "currency": "INR", "due_date": due}}
