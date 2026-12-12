@@ -90,7 +90,9 @@ GET /api/v1/accounts/2777/statement?page=2&page_size=2     X-User-Id: ADMIN:ops
 }
 ```
 Income statement (abridged): `{"currency":"INR","total_revenue":"136954.1528","total_expenses":"21366.3497","net_profit":"115587.8031","result":"PROFIT", "revenue":[{"account_code":"4001","holder":"NOVAPAY","balance":"57368.0000", ...}], ...}`
+
 Balance sheet (abridged): `{"currency":"INR","total_assets":"9453797.3200","total_liabilities_and_equity":"9453797.3200","difference":"0.0000","balanced":true}`
+
 Snapshot: `POST /reports/snapshots -> 201 {"snapshot_id":"...","chain_position":<head position>,"account_count":<n>,"created":true}`; repeat -> `200 {"created":false}`.
 
 ## CSV export

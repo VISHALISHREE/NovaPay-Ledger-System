@@ -77,3 +77,5 @@ deadlock-victim rollbacks before the fix) cannot be repaired without rewriting h
 recorded in the append-only `chain_gap_acknowledgements` table by
 `scripts/acknowledge_chain_gap.py`, which first proves the entry after the gap links to the entry
 before it. The verifier accepts only an exactly matching range; any other gap still fails.
+
+> **Update (Phase 1, 2026-12-12):** the decision *not to partition the live `ledger_entries` table* (D3) is **superseded by ADR-009**. Migration 030 partitions it natively by month and keeps the global uniqueness of `chain_position` / `idempotency_key` in a guard table; the warm-archive and cold tiers described here are unchanged.

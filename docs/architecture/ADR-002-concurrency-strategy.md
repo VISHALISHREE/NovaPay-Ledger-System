@@ -45,6 +45,6 @@ Tests: `test_stress_stage8.py`, `test_api_transactions.py` (concurrent cases), `
 
 ## Consequences
 * Throughput is capped near 20-25 postings per second here because every posting serialises on one row. Scale reads, not writers.
-* The PDF's "Speed Demon" target (p99 under 100 ms at 100 concurrent users) is **not met**: measured p99 is about 1.2 s at 8 workers.
+* The PDF's "Speed Demon" target (p99 under 100 ms at 100 concurrent users) is **not met**: measured p99 was about 1.2 s at 8 workers at Stage 8 and, in the Phase 1 measurement (`scripts/load_100_users.py`, 2026-12-12), 358 ms for 1 user, 837 ms for 8 users and 7,108 ms for 100 users (about 10 postings/s), because every posting serialises on the hash-chain row. The Speed Demon badge is not claimed.
 * The mixed workload covers 11 transaction kinds, not all 20 (see `docs/submission-notes.md`).
 * The Day 7 deliverables `concurrencyControl.js` and `tests/load/*.test.js` do not exist under those names; equivalents live in the files above.

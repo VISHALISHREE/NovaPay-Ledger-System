@@ -95,7 +95,7 @@ def validate_sufficient_balance(
 
     return True
 
-DEBIT_NORMAL_TYPES = {"ASSET", "EXPENSE"}
+DEBIT_NORMAL_TYPES = {"ASSET", "EXPENSE", "CONTRA_REVENUE"}
 
 
 def get_normal_balance(db: Session, account_id: int) -> dict:

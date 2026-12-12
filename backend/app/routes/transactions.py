@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Body, Depends, Header, Request, Response
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -70,6 +71,19 @@ def get_transaction(journal_id: str, db: Session = Depends(get_db),
 
     parsed = authorize_journal(db, actor, journal_id)
     return render_journal(db, parsed)
+
+
+@router.get("/transactions/{journal_id}/lifecycle")
+def transaction_lifecycle(journal_id: str, db: Session = Depends(get_db), actor: str = Depends(require_actor)):
+    """Persisted lifecycle history of a transaction (spec A4.1): INITIATED -> PROCESSING -> POSTED | FAILED, and
+    POSTED -> REVERSAL_PENDING -> REVERSED. Same visibility rules as GET /transactions/{id}."""
+    parsed = authorize_journal(db, actor, journal_id)
+    rows = db.execute(text("""
+        SELECT from_state, to_state, detail, occurred_at, idempotency_key
+        FROM transaction_lifecycle_events WHERE journal_id = :j ORDER BY occurred_at, event_id"""), {"j": parsed}).all()
+    return {"journal_id": str(parsed),
+            "current_state": render_journal(db, parsed)["lifecycle_state"],
+            "events": [{"from": r[0], "to": r[1], "detail": r[2], "at": r[3].isoformat()} for r in rows]}
 
 
 @router.get("/transaction-types")

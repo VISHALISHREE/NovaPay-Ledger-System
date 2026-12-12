@@ -143,6 +143,33 @@ HEURISTICS = {
         FROM ledger_entries
         WHERE amount >= :round_min AND MOD(amount, :round_unit) = 0
         """),
+    "AFTER_HOURS_ENTRY": ("INFO",
+        "Customer-initiated journal posted outside business hours (NOVAPAY_BUSINESS_HOURS_START/END in "
+        "NOVAPAY_BUSINESS_TZ). Actors SYSTEM* (scheduled jobs) are excluded. A review prompt, not evidence of wrongdoing.",
+        """
+        SELECT journal_id::text AS journal_id, transaction_type, created_by, posted_at::text AS posted_at,
+               to_char(posted_at AT TIME ZONE :tz, 'HH24:MI') AS local_time
+        FROM journal_transactions
+        WHERE status = 'POSTED' AND created_by NOT LIKE 'SYSTEM%'
+          AND (EXTRACT(HOUR FROM posted_at AT TIME ZONE :tz) < :bh_start
+               OR EXTRACT(HOUR FROM posted_at AT TIME ZONE :tz) >= :bh_end)
+        """),
+    "UNUSUAL_ACCOUNT_ACTIVITY": ("INFO",
+        "Entry on a customer account that had been quiet for more than NOVAPAY_UNUSUAL_ACCOUNT_QUIET_DAYS (the user "
+        "rarely touches this account, then suddenly does). A review prompt, not evidence of wrongdoing.",
+        """
+        SELECT chain_position, journal_id::text AS journal_id, account_id, amount::text AS amount, currency,
+               prev_at::text AS previous_activity, posted_at::text AS posted_at
+        FROM (
+            SELECT l.chain_position, l.journal_id, l.account_id, l.amount, trim(l.currency) AS currency, j.posted_at,
+                   LAG(j.posted_at) OVER (PARTITION BY l.account_id ORDER BY l.chain_position) AS prev_at
+            FROM ledger_entries l
+            JOIN journal_transactions j ON j.journal_id = l.journal_id
+            JOIN financial_accounts a ON a.id = l.account_id
+            WHERE a.owner_reference <> 'NOVAPAY_SYSTEM'
+        ) e
+        WHERE prev_at IS NOT NULL AND posted_at - prev_at > make_interval(days => :quiet_days)
+        """),
 }
 
 
@@ -167,7 +194,9 @@ def detect_anomalies(db, include_heuristics=False, limit=SAMPLE_LIMIT):
 
     if include_heuristics:
         params = {"round_min": Decimal(config.AUDIT_ROUND_AMOUNT_MIN),
-                  "round_unit": Decimal(config.AUDIT_ROUND_AMOUNT_UNIT)}
+                  "round_unit": Decimal(config.AUDIT_ROUND_AMOUNT_UNIT),
+                  "tz": config.BUSINESS_TZ, "bh_start": config.BUSINESS_HOURS_START,
+                  "bh_end": config.BUSINESS_HOURS_END, "quiet_days": config.UNUSUAL_ACCOUNT_QUIET_DAYS}
         findings += [_run(db, n, sev, desc, sql, limit, params)
                      for n, (sev, desc, sql) in HEURISTICS.items()]
 

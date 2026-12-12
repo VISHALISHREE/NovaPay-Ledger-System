@@ -15,7 +15,7 @@ from sqlalchemy import text
 
 from app.errors import bad_request
 
-DEBIT_NORMAL = ("ASSET", "EXPENSE")
+DEBIT_NORMAL = ("ASSET", "EXPENSE", "CONTRA_REVENUE")   # a contra-revenue account is debit-normal
 
 
 def parse_as_of(value: str | None) -> datetime | None:

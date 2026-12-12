@@ -225,7 +225,7 @@ class RewardRedemptionHandler(TransactionHandler):
                 "BELOW_MINIMUM_REDEMPTION", "TXN_4025",
                 f"Minimum redemption is {config.MIN_REDEMPTION_POINTS} points.")
         wallet = load_wallet(db, p.account_id)
-        require_active(wallet)
+        require_active(wallet, allow_closing=True)                       # closure redeems all points (scenario 4)
         from app.services.transactions.common import require_owner
         require_owner(actor, wallet)
         cur = wallet.currency.strip()

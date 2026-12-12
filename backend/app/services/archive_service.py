@@ -596,10 +596,16 @@ def list_partitions(db, as_of=None):
     return out
 
 
-def create_partitions(db, months_ahead: int = 6, as_of=None):
-    """Ensure the current month and `months_ahead` future months exist."""
+def live_ledger_is_partitioned(db) -> bool:
+    return db.execute(text("SELECT relkind = 'p' FROM pg_class WHERE oid = 'public.ledger_entries'::regclass")).scalar_one()
+
+
+def create_partitions(db, months_ahead: int = 6, as_of=None, include_live: bool = False):
+    """Ensure the current month and `months_ahead` future months exist - for the warm archive AND, when the live ledger
+    is natively partitioned (migration 030), for the live ledger_entries table too."""
     as_of = as_of or utc_now()
     created, y, m = [], as_of.year, as_of.month
+    live = include_live and live_ledger_is_partitioned(db)
     for i in range(months_ahead + 1):
         yy, mm = y + (m - 1 + i) // 12, (m - 1 + i) % 12 + 1
         name = f"ledger_entries_archive_{yy}_{mm:02d}"
@@ -607,6 +613,12 @@ def create_partitions(db, months_ahead: int = 6, as_of=None):
         ensure_partition(db, yy, mm)
         if not existed:
             created.append(name)
+        if live:
+            live_name = f"ledger_entries_{yy}_{mm:02d}"
+            live_existed = db.execute(text("SELECT to_regclass(:n)"), {"n": live_name}).scalar()
+            db.execute(text("SELECT ensure_ledger_entries_partition(:y, :m)"), {"y": yy, "m": mm})
+            if not live_existed:
+                created.append(live_name)
     return created
 
 
@@ -641,5 +653,24 @@ def partition_status(db, as_of=None):
     total = db.execute(text("SELECT COUNT(*) FROM pg_inherits WHERE inhparent = "
                             "'ledger_entries_archive'::regclass")).scalar_one()
     missing = [n for n, ok in need if not ok]
+    live = live_ledger_partition_status(db, as_of)
     return {"status": "OK" if not missing else "WARN", "partitions": total,
-            "missing": missing}
+            "missing": missing, "live_ledger": live}       # "status" stays the archive status; the live ledger has its own
+
+
+def live_ledger_partition_status(db, as_of=None):
+    """Native partitioning of the live ledger (spec A7.2): current and next month must have a partition, and the DEFAULT
+    partition (a safety net for unexpected effective dates) should stay empty."""
+    as_of = as_of or utc_now()
+    if not live_ledger_is_partitioned(db):
+        return {"partitioned": False}
+    missing = []
+    for i in (0, 1):
+        yy, mm = as_of.year + (as_of.month - 1 + i) // 12, (as_of.month - 1 + i) % 12 + 1
+        name = f"ledger_entries_{yy}_{mm:02d}"
+        if db.execute(text("SELECT to_regclass(:n)"), {"n": name}).scalar() is None:
+            missing.append(name)
+    parts = db.execute(text("SELECT COUNT(*) FROM pg_inherits WHERE inhparent = 'ledger_entries'::regclass")).scalar_one()
+    default_rows = db.execute(text("SELECT COUNT(*) FROM ledger_entries_default")).scalar_one()
+    return {"partitioned": True, "status": "OK" if not (missing or default_rows) else "WARN", "partitions": parts - 1,
+            "missing": missing, "default_partition_rows": default_rows}

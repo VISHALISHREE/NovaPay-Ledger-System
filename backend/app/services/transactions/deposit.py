@@ -5,6 +5,9 @@ from typing import Literal
 
 from pydantic import Field
 
+import hashlib
+
+from app import integrations
 from app import config
 from app.errors import business_rule
 from app.services.transactions.base import (
@@ -83,7 +86,9 @@ class CardDepositPayload(BasePayload):
     currency: Currency
     kyc_verified: bool
     three_ds_authenticated: bool
-    gateway_response_code: str = Field(max_length=10)
+    # None = ask the payment gateway (through its circuit breaker). A value = the response the caller already holds.
+    gateway_response_code: str | None = Field(default=None, max_length=10)
+    card_token: str | None = Field(default=None, max_length=64)
     gateway_fee: NonNegativeAmount = Decimal("0")
     gateway_reference: str | None = Field(default=None, max_length=64)
 
@@ -95,6 +100,7 @@ class CardDepositHandler(TransactionHandler):
     type_number = 2
     title = "Customer Deposit (Card)"
     payload_model = CardDepositPayload
+    queue_on_unavailable = "payment-gateway"      # gateway down -> queue for retry (spec A10.5)
 
     def build(self, db, p, actor):
         if not p.kyc_verified:
@@ -103,11 +109,18 @@ class CardDepositHandler(TransactionHandler):
         if not p.three_ds_authenticated:
             raise business_rule("COMPLIANCE_REJECTED", "TXN_4004",
                                 "3-D Secure authentication is required.")
-        if p.gateway_response_code not in config.APPROVED_GATEWAY_CODES:
+        code, gateway_reference = p.gateway_response_code, p.gateway_reference
+        if code is None:
+            auth = integrations.authorize_card(
+                p.card_token, p.amount, p.currency,
+                hashlib.sha256(p.model_dump_json().encode()).hexdigest()[:24])
+            code = auth["response_code"]
+            gateway_reference = gateway_reference or auth.get("gateway_reference")
+        if code not in config.APPROVED_GATEWAY_CODES:
             raise business_rule(
                 "GATEWAY_DECLINED", "TXN_4006",
-                f"Gateway response {p.gateway_response_code} is not approved.",
-                {"gateway_response_code": p.gateway_response_code})
+                f"Gateway response {code} is not approved.",
+                {"gateway_response_code": code})
         if p.gateway_fee >= p.amount:
             raise business_rule("VALIDATION_ERROR", "TXN_4220",
                                 "Gateway fee must be less than the deposit.")
@@ -121,7 +134,7 @@ class CardDepositHandler(TransactionHandler):
         t = self.transaction_type
         entries = [
             line(wallet.id, "DEBIT", p.amount, p.currency,
-                 "Card deposit", t, gateway_reference=p.gateway_reference),
+                 "Card deposit", t, gateway_reference=gateway_reference),
             line(system_account_id(db, "2001", p.currency), "CREDIT",
                  p.amount, p.currency, "Customer deposit liability", t),
         ]

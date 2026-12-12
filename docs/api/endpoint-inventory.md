@@ -1,6 +1,6 @@
 # API endpoint inventory and authorisation policy
 
-28 routes, extracted from the running application's route table and enforced in code (`app/security.py`).
+58 routes (28 original + 30 added in Phase 1, marked **P1** below), extracted from the running application's route table and enforced in code (`app/security.py`).
 Identity: in `jwt` mode the actor is derived **only** from the verified token (`sub`; `ADMIN:<sub>`/`SYSTEM:<sub>` only
 when the token has the configured admin/system role) and any client-supplied `X-User-Id` is discarded. In `header`
 mode (development, or behind an authenticating gateway) the header is trusted - production refuses that mode unless
@@ -39,7 +39,29 @@ the journal.
 | POST | `/api/v1/fx/rates` | ADMIN | publish an FX rate snapshot |
 | GET | `/api/v1/fx/conversions/{journal_id}` | PARTICIPANT\|ADMIN | conversion audit record |
 | GET | `/api/v1/audit/verify` | ADMIN | hash-chain verification (409 on failure) |
-| GET | `/api/v1/audit/anomalies` | ADMIN | 14 anomaly checks |
+| GET | `/api/v1/audit/anomalies` | ADMIN | 14 anomaly checks (+ opt-in heuristics: large round amount, after-hours, unusual account activity) |
+| GET | `/api/v1/transactions/{journal_id}/lifecycle` | PARTICIPANT\|ADMIN | **P1** persisted lifecycle history (A4.1) |
+| GET | `/api/v1/reports/reversal-summary` | ADMIN | **P1** reversals with reasons, gross vs net volume (A6.3) |
+| POST | `/api/v1/reports/reconciliation/external` | ADMIN | **P1** reconcile an external bank/gateway statement with the ledger (A6.3); read-only unless `record` |
+| GET, PUT | `/api/v1/admin/mode` | ADMIN | **P1** runtime mode NORMAL / READ_ONLY (A10.5) |
+| GET | `/api/v1/admin/metrics` | ADMIN | **P1** latency p50/p95/p99, success rate by type, trial-balance and hash-chain status (A10.3) |
+| GET | `/api/v1/admin/dependencies` | ADMIN | **P1** circuit-breaker state of gateway, bank, FX provider |
+| GET, POST | `/api/v1/admin/alerts`, `/api/v1/admin/alerts/{id}/acknowledge` | ADMIN | **P1** operations alerts |
+| GET, POST | `/api/v1/admin/queues`, `/api/v1/admin/queues/run` | ADMIN | **P1** payment retry queue; run due entries (blocked in read-only mode) |
+| GET, POST | `/api/v1/admin/dead-letters`, `/api/v1/admin/dead-letters/{id}/resolve` | ADMIN | **P1** dead-letter queue; requeue or discard |
+| GET, POST | `/api/v1/admin/quarantine`, `.../quarantine/scan`, `.../quarantine/{position}/release` | ADMIN | **P1** hash-chain quarantine list / scan / release |
+| GET | `/api/v1/loans/{loan_id}` | OWNER\|ADMIN (borrower) | **P1** loan account view (scenario 3); others get 404 |
+| POST | `/api/v1/account-closures` | AUTH (own accounts) \| ADMIN (any owner) | **P1** start a closure (scenario 4) |
+| POST, GET | `/api/v1/account-closures/{id}/advance`, `.../{id}`, `.../{id}/statement` | OWNER\|ADMIN | **P1** advance / view / final statement; others get 404 |
+| POST | `/api/v1/account-closures/{id}/cancel` | ADMIN | **P1** cancel an open closure |
+| POST, GET | `/api/v1/pending-refunds`, `.../{id}`, `.../{id}/settle`, `.../{id}/cancel` | ADMIN | **P1** pending merchant refunds |
+| PUT | `/api/v1/customers/{owner}/profile` | ADMIN | **P1** KYC status / tier |
+| GET | `/api/v1/customers/{owner}/profile`, `.../lrs` | OWNER\|ADMIN | **P1** profile; LRS utilisation counter |
+| GET | `/api/v1/remittances/{journal_id}/receipt` | PARTICIPANT\|ADMIN | **P1** FEMA remittance receipt |
+| POST, GET | `/api/v1/settlements/runs`, `.../runs/{id}`, `.../runs/{id}/report.csv` | ADMIN | **P1** end-of-day merchant settlement run and report (scenario 1) |
+
+Phase 1 also adds responses to the transaction endpoints: **202** `QUEUED` (payment gateway down), **429** `RATE_LIMITED` (`Retry-After`), **503** (dependency unavailable or
+read-only mode). The authorisation matrix for the new endpoints is tested in the same test files as their behaviour (403 for a non-admin, 404 for a stranger).
 
 **GET requests never write** (proved by `tests/test_authorization_release.py::test_get_requests_do_not_modify_the_database`,
 which compares every table's row count, `system_checks` and the chain head across repeated GETs).

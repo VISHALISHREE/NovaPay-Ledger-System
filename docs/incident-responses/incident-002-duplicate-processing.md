@@ -29,7 +29,7 @@ request and posted it again. This is a protocol gap (no deduplication key), not 
 ## Limitations and open points (stated plainly)
 * The brief's A9 describes a background cleanup of stale `PROCESSING` rows every 5 minutes. We do **not** implement that
   job: ADR-005 argues a `PROCESSING` row is never committed and visible, so a crash leaves nothing to clean. This is an
-  architectural argument, not a test. A test that kills a worker mid-request has not been written.
+  architectural argument. *(Historical: real process-kill tests were added later in P1 Step 2 Stage 7 and show no committed stale PROCESSING row; see ADR-008 and `docs/crash-recovery-evidence.md`.)*
 * After the 24 h window the same client key may post again by design; clients must not rely on the key for longer
   de-duplication.
 * A direct SQL test inserting a duplicate `ledger_entries.idempotency_key` was not found in the suite; the constraint

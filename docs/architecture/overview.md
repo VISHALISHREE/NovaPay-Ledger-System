@@ -5,14 +5,18 @@ exposes `/api/v1`. Everything financial is derived from one append-only table.
 
 ```
 client / gateway -> [AuthMiddleware: header | jwt] -> routes -> executor -> handler.build()
-                                                          |                    |
-                                              idempotency (ADR-005)     balanced entries
-                                                          v
-                         ledger_service.post_transaction  (one DB transaction)
-                           1 lock accounts (sorted ids + handler extra_lock_ids)
-                           2 lock ledger_chain_state row (FOR UPDATE)   <- single serialisation point
-                           3 insert journal + entries, position = last_position+1, hash = SHA-256(prev, data)
-                           4 handler.finalize (derived rows)  5 commit
+                                                                    |              |
+                                                       idempotency (ADR-005)   balanced entries
+                                                                    |______________|
+                                                                           |
+                                                                           v
+                              ledger_service.post_transaction   (one DB transaction)
+                                1. lock accounts (sorted ids + handler extra lock ids)
+                                2. lock ledger_chain_state row (FOR UPDATE)   <- single serialisation point
+                                3. insert journal + entries; position = last_position + 1;
+                                   hash = SHA-256(prev, data)
+                                4. handler.finalize (derived rows)
+                                5. commit
 ```
 
 ## Invariants and where they are enforced

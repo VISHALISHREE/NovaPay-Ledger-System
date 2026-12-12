@@ -25,6 +25,7 @@ from app.services.fx_revaluation_report import compute_fx_report
 EOD_JOB = "eod_trial_balance"
 HASH_JOB = "hash_chain_verification"
 FX_JOB = "fx_revaluation_report"
+FX_POST_JOB = "fx_revaluation_posting"
 
 
 class TrialBalanceUnbalanced(TerminalJobFailure):
@@ -110,7 +111,25 @@ def verify_hash_chain(db) -> dict:
 def hash_chain_verification(db, claim) -> dict:
     begin_read_only(db)
     lock_or_busy(db, HASH_JOB)
-    return verify_hash_chain(db)
+    try:
+        return verify_hash_chain(db)
+    except ChainVerificationFailed:
+        _quarantine_after_failure()        # spec A10.5: quarantine the failing entries and alert operations; the job still fails
+        raise
+
+
+def _quarantine_after_failure() -> None:
+    """Runs in its own session (the job's transaction is READ ONLY). Never raises: the verification failure is what matters."""
+    try:
+        from app.database import SessionLocal
+        from app.services import quarantine_service
+        s = SessionLocal()
+        try:
+            quarantine_service.scan_and_quarantine(s, "SYSTEM:scheduler")
+        finally:
+            s.close()
+    except Exception:                                # noqa: BLE001
+        svc._log("quarantine_after_failure_failed", job=HASH_JOB)
 
 
 # ----------------------------------------------------------------------------- FX report (REPORT ONLY, never posts)
@@ -127,6 +146,27 @@ def fx_revaluation_report(db, claim) -> dict:
     return report
 
 
+def fx_revaluation_posting(db, claim) -> dict:
+    """Nightly unrealised FX revaluation POSTING (spec A3.3: "a revaluation batch job that runs nightly and produces journal
+    entries for unrealised FX movements"). LIVE mode: it posts the revaluation journal (type 23) through the normal pipeline with
+    the key `fxreval-<run date>`, so it is exactly-once per date; NOTHING_TO_REVALUE is a normal outcome. It refuses a stale or
+    missing rate instead of inventing one (the revaluation plan raises), which fails the run for an operator."""
+    from app.errors import ApiError
+    from app.services.transaction_executor import process_transaction
+    try:
+        res = process_transaction("SYSTEM:scheduler", f"fxreval-{claim.run_date.isoformat()}", {
+            "transaction_type": "FX_REVALUATION", "payload": {"as_of_date": claim.run_date.isoformat()}})
+    except ApiError as exc:
+        if exc.error_type == "NOTHING_TO_REVALUE":
+            return {"job": FX_POST_JOB, "posted": False, "summary": "nothing to revalue (unrealised result already up to date)"}
+        if exc.error_type == "ALREADY_REVALUED":
+            return {"job": FX_POST_JOB, "posted": False, "summary": "already revalued for this date"}
+        raise
+    return {"job": FX_POST_JOB, "posted": True, "journal_id": res.body["journal_id"],
+            "summary": f"posted revaluation journal {res.body['journal_id']}"}
+
+
 svc.register(JobSpec(EOD_JOB, "23:55", eod_trial_balance))
 svc.register(JobSpec(HASH_JOB, "02:00", hash_chain_verification))
 svc.register(JobSpec(FX_JOB, "23:30", fx_revaluation_report))
+svc.register(JobSpec(FX_POST_JOB, "23:45", fx_revaluation_posting, mode="LIVE"))

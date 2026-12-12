@@ -61,3 +61,12 @@ Migrations 021-024 must be applied to the target database first; they have **not
   `docs/performance.md` for measured throughput) - scale reads, not writers.
 * Logs: request id on every response (`X-Request-ID`) and stored on `journal_transactions.request_id`.
 * Incidents: `docs/incident-responses/`.
+
+## Phase 1 operations additions
+
+* **Ops worker (retry queue, dead letters, stale PROCESSING cleanup):** `docker compose --profile worker up -d worker` runs `scripts/ops_worker.py run` every `NOVAPAY_OPS_WORKER_POLL_SECONDS` (15). `python scripts/ops_worker.py once` runs one pass; `python scripts/ops_worker.py scan` verifies the hash chain and quarantines failing entries. Without the worker, queued payments wait.
+* **Scheduler jobs (opt-in, UTC):** add `fx_revaluation_posting` (23:45, LIVE: posts the nightly unrealised FX revaluation) to `NOVAPAY_SCHEDULER_JOBS` next to `eod_trial_balance`, `hash_chain_verification`, `fx_revaluation_report`.
+* **Live-ledger partitions (migration 030):** create future months monthly: `python scripts/manage_partitions.py create --months-ahead 6`; `GET /api/v1/health` reports `partitions.live_ledger` (missing months, rows in the DEFAULT partition). Apply 030 only after a backup; see ADR-009.
+* **Maintenance windows:** switch the system to read-only (`PUT /api/v1/admin/mode`), do the work, switch back; reads stay available.
+* **Dependencies:** the gateway, bank-transfer API and FX provider are simulated by default (`app/integrations.py`); replace them with real clients through `set_gateway_provider`, `set_bank_provider`, `fx_service.set_rate_provider`. `GET /api/v1/admin/dependencies` shows each breaker.
+* **Pending migrations on `novapay`:** 021-034. Back up, then `python scripts/migrate.py up` (030 is a verified table rebuild; instant with 0 ledger rows).

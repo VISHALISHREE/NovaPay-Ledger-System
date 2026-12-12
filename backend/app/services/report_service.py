@@ -20,7 +20,7 @@ from sqlalchemy import text
 
 from app.errors import ApiError, not_found
 
-DEBIT_NORMAL = ("ASSET", "EXPENSE")
+DEBIT_NORMAL = ("ASSET", "EXPENSE", "CONTRA_REVENUE")   # CONTRA_ASSET is credit-normal, CONTRA_REVENUE debit-normal
 ZERO = Decimal("0")
 CSV_ROW_LIMIT = 100_000
 
@@ -333,13 +333,15 @@ def _public(line):
 
 
 def income_statement(db, start=None, end=None):
-    lines = _net_by_account(db, ("REVENUE", "EXPENSE"), start, end)
+    lines = _net_by_account(db, ("REVENUE", "EXPENSE", "CONTRA_REVENUE"), start, end)
     cur = {}
     for ln in lines:
         s = cur.setdefault(ln["currency"], {"revenue": [], "expenses": [],
                                             "tr": ZERO, "te": ZERO})
         if ln["account_type"] == "REVENUE":
             s["revenue"].append(ln); s["tr"] += ln["balance"]
+        elif ln["account_type"] == "CONTRA_REVENUE":      # sales returns reduce revenue
+            s["revenue"].append({**ln, "balance": -ln["balance"], "contra": True}); s["tr"] -= ln["balance"]
         else:
             s["expenses"].append(ln); s["te"] += ln["balance"]
     result = []
@@ -362,8 +364,8 @@ def income_statement(db, start=None, end=None):
 
 def balance_sheet(db, as_of=None):
     as_of = as_of or datetime.now(timezone.utc)
-    lines = _net_by_account(db, ("ASSET", "LIABILITY", "EQUITY"), None, as_of)
-    pnl = _net_by_account(db, ("REVENUE", "EXPENSE"), None, as_of)
+    lines = _net_by_account(db, ("ASSET", "CONTRA_ASSET", "LIABILITY", "EQUITY"), None, as_of)
+    pnl = _net_by_account(db, ("REVENUE", "EXPENSE", "CONTRA_REVENUE"), None, as_of)
 
     cur = {}
     def bucket(c):
@@ -373,13 +375,15 @@ def balance_sheet(db, as_of=None):
         b = bucket(ln["currency"])
         if ln["account_type"] == "ASSET":
             b["assets"].append(ln); b["ta"] += ln["balance"]
+        elif ln["account_type"] == "CONTRA_ASSET":        # e.g. allowance for doubtful accounts: reduces assets
+            b["assets"].append({**ln, "balance": -ln["balance"], "contra": True}); b["ta"] -= ln["balance"]
         elif ln["account_type"] == "LIABILITY":
             b["liabilities"].append(ln); b["tl"] += ln["balance"]
         else:
             b["equity"].append(ln); b["te"] += ln["balance"]
     for ln in pnl:
         b = bucket(ln["currency"])
-        b["earn"] += ln["balance"] if ln["account_type"] == "REVENUE" else -ln["balance"]
+        b["earn"] += ln["balance"] if ln["account_type"] == "REVENUE" else -ln["balance"]   # EXPENSE and CONTRA_REVENUE reduce earnings
 
     result = []
     for currency in sorted(cur):

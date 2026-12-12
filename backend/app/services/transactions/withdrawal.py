@@ -2,7 +2,7 @@
 
 from pydantic import Field
 
-from app import config
+from app import config, integrations
 from app.errors import business_rule
 from app.services.transactions.base import (
     Amount, BasePayload, BuiltTransaction, Currency, TransactionHandler,
@@ -56,6 +56,13 @@ class WithdrawalHandler(TransactionHandler):
         ]
         return BuiltTransaction(
             entries, f"Bank withdrawal from wallet {wallet.id}")
+
+    def finalize(self, db, p, built, journal_id):
+        # Spec A10.4: the bank-transfer API sits behind a circuit breaker. The ledger journal id is the bank reference,
+        # so a repeated call for the same payout is recognised by the bank. If the bank is unavailable this raises and the
+        # whole posting rolls back (HTTP 503 + Retry-After); nothing is half-posted.
+        integrations.initiate_bank_transfer(
+            str(journal_id), p.amount, p.currency, p.beneficiary_reference)
 
     def check_limits(self, db, p, built):
         used = daily_total(db, p.account_id, (self.transaction_type,), "CREDIT")

@@ -1,6 +1,6 @@
 # Incident 012: 340 ledger entries without creator metadata
 
-**Source:** PDF Part B3 (p.30), Day 12 (p.54). **Status:** database constraint and application check implemented; **one test gap**.
+**Source:** PDF Part B3 (p.30), Day 12 (p.54). **Status:** database constraint and application check implemented; tested (`test_created_by_p1.py`; an earlier test gap was closed).
 
 ## The incident (from the card)
 A compliance audit found 340 entries without creator metadata; initiators could not be traced. Required response:
@@ -22,8 +22,6 @@ NOT NULL on `created_by` plus application-level enforcement.
 `test_authorization_release.py` (identity handling), `test_audit_stage6.py` (middleware logging tests).
 
 ## Honest gaps
-* **No dedicated test** that posting with a missing/empty `created_by`, or a direct INSERT with NULL, is rejected was found
-  in `backend/tests/` (a search for such assertions returned nothing). The behaviour is implemented but not proven by a
-  named test. This is on the remediation list (P1/P2).
+* *(Historical: when first written, no dedicated test existed.)* `backend/tests/test_created_by_p1.py` now proves that a missing, empty, whitespace-only or over-long `created_by` is rejected with nothing written, and that a direct INSERT with NULL is rejected by the database on both `ledger_entries` and `journal_transactions`.
 * In the structured request log the `actor` field is read from the raw `X-User-Id` header, not from the verified token
   identity (`audit_log.py`), so in JWT mode it can differ from `created_by`.

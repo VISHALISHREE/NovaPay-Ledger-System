@@ -56,7 +56,11 @@ def load_wallet(db, account_id: int, label: str = "Account") -> FinancialAccount
     return account
 
 
-def require_active(account: FinancialAccount, label: str = "Account") -> None:
+def require_active(account: FinancialAccount, label: str = "Account", allow_closing: bool = False) -> None:
+    """Accounts must be ACTIVE. A CLOSING account (closure in progress, Part B scenario 4) accepts only the transactions
+    that closure itself needs: those handlers pass allow_closing=True; everything else is refused."""
+    if account.status == "CLOSING" and allow_closing:
+        return
     if account.status != "ACTIVE":
         raise business_rule(
             "ACCOUNT_INVALID",

@@ -30,5 +30,5 @@ arithmetic, ACID multi-row writes, row locking and database-enforced invariants 
 * **Alembic is listed in `requirements.txt` but is not used** by any code; the custom runner replaced it. It is a leftover
   dependency and could be removed.
 * The base image is pinned to `python:3.12-slim` (minor version), not to an exact patch or digest as PDF E1 suggests.
-* No linter, formatter or pre-commit hook is configured, and there is no CI pipeline (PDF E2 recommends them). Open item.
+* *(Phase 1 update, 2026-12-12: `.github/workflows/ci.yml`, `.pre-commit-config.yaml` and `.github/CONTRIBUTING.md` were added; the workflow has never been executed and `ruff` could not be run in the working environment.)* Originally: no linter, formatter or pre-commit hook is configured and there is no CI pipeline (PDF E2 recommends them). Open item until the workflow has run.
 * The repository layout differs from the PDF's mandatory tree (`backend/app` instead of `src/`); see `docs/submission-notes.md`.

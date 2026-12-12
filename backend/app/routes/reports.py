@@ -5,7 +5,9 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.errors import ApiError
 from app.security import require_admin
-from app.services import report_service, snapshot_service
+from fastapi import Body
+
+from app.services import external_reconciliation, report_service, reversal_report, snapshot_service
 from app.utils.dates import parse_bound
 from app.services.trial_balance_service import (
     generate_trial_balance, parse_as_of, reconcile_snapshots,
@@ -55,6 +57,30 @@ def _period(start_date, end_date):
                        "start_date must not be after end_date.",
                        {"start_date": start_date, "end_date": end_date})
     return start, end
+
+
+@router.get("/reports/reversal-summary")
+def reversal_summary(start_date: str | None = Query(default=None), end_date: str | None = Query(default=None),
+                     db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    """All reversals in a period with reasons, plus gross vs net transaction volume per currency (spec A6.3)."""
+    start, end = _period(start_date, end_date)
+    return reversal_report.reversal_summary(db, start, end)
+
+
+@router.post("/reports/reconciliation/external")
+def external_reconciliation_report(body: dict = Body(...), db: Session = Depends(get_db),
+                                   actor: str = Depends(require_admin)):
+    """Reconcile an external statement (bank / payment-gateway settlement) with the ledger (spec A6.3).
+    Body: {"source": "BANK_STATEMENT"|"GATEWAY_SETTLEMENT", "items": [{"reference", "amount", "currency", "direction":
+    "IN"|"OUT", "value_date"?}], "start_date"?, "end_date"?, "closing_balance"?, "record"?}. Read-only apart from the
+    optional system_checks record; never posts a correction."""
+    start, end = _period(body.get("start_date"), body.get("end_date"))
+    report = external_reconciliation.reconcile_external(
+        db, body.get("source"), body.get("items"), start, end, body.get("closing_balance"),
+        record=bool(body.get("record")), actor=actor)
+    if not body.get("record"):
+        db.rollback()
+    return report
 
 
 @router.get("/reports/income-statement")

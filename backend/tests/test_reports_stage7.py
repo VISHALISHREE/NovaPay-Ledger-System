@@ -326,7 +326,7 @@ def raw_pnl(db, start, end):
         FROM ledger_entries l JOIN journal_transactions j USING (journal_id)
         JOIN financial_accounts fa ON fa.id = l.account_id
         JOIN account_catalog ac ON ac.id = fa.catalog_id
-        WHERE j.status='POSTED' AND ac.account_type IN ('REVENUE','EXPENSE')
+        WHERE j.status='POSTED' AND ac.account_type IN ('REVENUE','EXPENSE','CONTRA_REVENUE')
           AND (CAST(:s AS timestamptz) IS NULL OR l.effective_date >= CAST(:s AS timestamptz))
           AND (CAST(:e AS timestamptz) IS NULL OR l.effective_date <= CAST(:e AS timestamptz))
         GROUP BY 1, 2"""), {"s": start, "e": end}).all()
@@ -334,7 +334,7 @@ def raw_pnl(db, start, end):
     for typ, cur, net_credit in rows:
         cur = cur.strip()
         o = out.setdefault(cur, {"revenue": D(0), "expenses": D(0)})
-        if typ == "REVENUE":
+        if typ in ("REVENUE", "CONTRA_REVENUE"):        # contra revenue (sales returns) is a debit-normal reduction of revenue
             o["revenue"] += net_credit
         else:
             o["expenses"] += -net_credit
@@ -445,7 +445,9 @@ def test_balance_sheet_matches_trial_balance(client, funded_wallets):
     for cur, c in bs.items():
         assets = sum(D(a["balance"]) for a in tb["accounts"]
                      if a["currency"] == cur and a["account_type"] == "ASSET")
-        assert assets == D(c["total_assets"])
+        contra = sum(D(a["balance"]) for a in tb["accounts"]
+                     if a["currency"] == cur and a["account_type"] == "CONTRA_ASSET")     # credit-normal: reduces assets
+        assert assets - contra == D(c["total_assets"])
 
 
 def test_balance_sheet_as_of_dates(client, wallet_factory):

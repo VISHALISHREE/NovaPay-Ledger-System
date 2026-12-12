@@ -12,7 +12,28 @@ from app.services.transactions.common import system_account_id
 from app.utils.circuit_breaker import CircuitBreaker, CircuitOpenError
 
 EIGHT = Decimal("0.00000001")
-fx_provider_breaker = CircuitBreaker("fx-rate-provider")
+fx_provider_breaker = CircuitBreaker(
+    "fx-rate-provider", failure_threshold=config.BREAKER_FAILURE_THRESHOLD,
+    window_seconds=config.BREAKER_WINDOW_SECONDS, cooldown_seconds=config.BREAKER_COOLDOWN_SECONDS)
+
+# Optional live rate feed. No provider is configured by default (the repository has no live feed): rates are then
+# ingested by an administrator and a stale rate is REJECTED (TXN_4060). When a provider IS configured, a stale rate
+# first triggers a refresh through the circuit breaker; if the provider is down (call fails / circuit open) the most
+# recent cached rate may be used with an explicit warning and a wider spread (spec A10.5).
+_rate_provider = None
+_last_refresh_failed = False
+
+
+def set_rate_provider(fn):
+    """fn() -> iterable of (base, quote, Decimal rate, source). None removes the provider. Returns the previous one."""
+    global _rate_provider, _last_refresh_failed
+    previous, _rate_provider, _last_refresh_failed = _rate_provider, fn, False
+    return previous
+
+
+def provider_degraded() -> bool:
+    """True when a provider is configured but currently unusable (open/half-open circuit or the last refresh failed)."""
+    return _rate_provider is not None and (fx_provider_breaker.state != "CLOSED" or _last_refresh_failed)
 
 
 def q8(value: Decimal) -> Decimal:
@@ -83,6 +104,64 @@ def _reject_if_unusable(snap):
              "captured_at": snap["captured_at"].isoformat(),
              "valid_until": (snap["valid_until"].isoformat()
                              if snap["valid_until"] else None)})
+
+
+def refresh_from_provider(db):
+    """Try to pull fresh rates. Returns True on success, False when the provider is down or unconfigured."""
+    global _last_refresh_failed
+    if _rate_provider is None:
+        return False
+    try:
+        ingest_from_provider(db, _rate_provider)
+    except Exception:                       # CircuitOpenError or any provider failure
+        _last_refresh_failed = True
+        db.rollback()
+        return False
+    _last_refresh_failed = False
+    return True
+
+
+def resolve_rate_ex(db, source, target, snapshot_id=None, allow_fallback=False):
+    """Like resolve_rate, but returns a dict and can degrade gracefully (spec A10.5).
+
+    -> {"snapshot", "rate", "direction", "fallback": bool, "warning": str | None, "extra_spread": Decimal}
+    A snapshot that is merely STALE/EXPIRED is replaced by a fresh one if the provider can supply it; if the
+    provider is degraded and the cached snapshot is no older than FX_FALLBACK_MAX_AGE_HOURS it is used with
+    fallback=True, a warning, and extra_spread (added to the markup by the caller). NOT_YET_VALID and missing
+    rates are never papered over.
+    """
+    try:
+        snap, rate, direction = resolve_rate(db, source, target, snapshot_id)
+        return {"snapshot": snap, "rate": rate, "direction": direction, "fallback": False, "warning": None,
+                "extra_spread": Decimal(0)}
+    except ApiError as exc:
+        details = exc.details or {}
+        if not (allow_fallback and exc.code == "TXN_4060" and details.get("status") in ("STALE", "EXPIRED")
+                and _rate_provider is not None):
+            raise
+        if refresh_from_provider(db):                  # the provider answered: it is NOT degraded
+            if snapshot_id is not None:
+                raise                                  # a PINNED snapshot is stale; the caller must pin a fresh one
+            snap, rate, direction = resolve_rate(db, source, target, None)     # unpinned: use the refreshed rate
+            return {"snapshot": snap, "rate": rate, "direction": direction, "fallback": False, "warning": None,
+                    "extra_spread": Decimal(0)}
+        snap = db.execute(text("SELECT * FROM exchange_rate_snapshots WHERE snapshot_id = :i"),
+                          {"i": details["snapshot_id"]}).mappings().first()
+        age = datetime.now(timezone.utc) - snap["captured_at"]
+        if age > timedelta(hours=config.FX_FALLBACK_MAX_AGE_HOURS):
+            raise business_rule(
+                "STALE_RATE", "TXN_4060",
+                f"The FX rate provider is unavailable and the cached rate is older than "
+                f"{config.FX_FALLBACK_MAX_AGE_HOURS} hours; conversion is not possible right now.",
+                {**details, "fallback_refused": "cached rate too old"})
+        pair = (snap["base_currency"].strip(), snap["quote_currency"].strip())
+        direct = pair == (source, target)
+        warning = (f"FX rate provider unavailable: using the cached {pair[0]}/{pair[1]} rate captured "
+                   f"{snap['captured_at'].isoformat()} (age {int(age.total_seconds() // 60)} min). "
+                   f"A wider spread of +{config.FX_FALLBACK_EXTRA_SPREAD * 100:.2f}% was applied.")
+        return {"snapshot": snap, "rate": snap["rate"] if direct else snap["inverse_rate"],
+                "direction": "DIRECT" if direct else "INVERSE", "fallback": True, "warning": warning,
+                "extra_spread": config.FX_FALLBACK_EXTRA_SPREAD}
 
 
 def resolve_rate(db, source, target, snapshot_id=None):

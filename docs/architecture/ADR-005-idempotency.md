@@ -43,3 +43,5 @@ hold-and-wait pool starvation. A regression test drives 60 concurrent callers.
 
 ## Rollback
 `DROP TABLE idempotency_keys;` — bookkeeping only; the ledger keeps its own key.
+
+> **Update (Phase 1):** the specification (A9.3) requires a background job that marks stale PROCESSING keys FAILED. It is implemented (`ops_jobs.cleanup_stale_processing`, `scripts/ops_worker.py`) as the safety net described above - on a healthy system it finds nothing, because a PROCESSING row is never committed. See ADR-010.

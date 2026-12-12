@@ -270,12 +270,34 @@ class ReversalHandler(TransactionHandler):
                 "would return the money twice.")
 
     def finalize(self, db, p, built, journal_id):
-        """Reversing a points journal must also reverse the points ledger."""
+        """Reversing a points journal must also reverse the points ledger; record the reversal (A5.3) and the original
+        transaction's POSTED -> REVERSAL_PENDING -> REVERSED lifecycle (A4.1) in the same transaction."""
+        record_reversal(db, p.original_journal_id, journal_id, p.reason)
         db.execute(text("""
             INSERT INTO reward_points_ledger (account_id, points, reason, journal_id)
             SELECT account_id, -points, 'REVERSAL', :new
             FROM reward_points_ledger WHERE journal_id = :orig
         """), {"new": journal_id, "orig": p.original_journal_id})
+
+
+def record_reversal(db, original_journal_id, reversal_journal_id, reason):
+    """Insert the reversals row and the original's lifecycle events. Runs inside the posting transaction."""
+    info = db.execute(text("""
+        SELECT r.idempotency_key, r.created_by, o.transaction_type
+        FROM journal_transactions r, journal_transactions o
+        WHERE r.journal_id = :r AND o.journal_id = :o"""), {"r": reversal_journal_id, "o": original_journal_id}).first()
+    db.execute(text("""
+        INSERT INTO reversals (original_transaction_id, reversal_journal_id, reversal_idempotency_key, reason, reversed_by)
+        VALUES (:o, :r, :k, :why, :by)"""), {"o": original_journal_id, "r": reversal_journal_id, "k": info[0],
+                                             "why": reason or "Transaction reversal", "by": info[1]})
+    t = db.execute(text("SELECT clock_timestamp()")).scalar_one()
+    for frm, to in (("POSTED", "REVERSAL_PENDING"), ("REVERSAL_PENDING", "REVERSED")):
+        db.execute(text("""
+            INSERT INTO transaction_lifecycle_events (journal_id, user_id, idempotency_key, transaction_type, from_state,
+                                                      to_state, detail, occurred_at)
+            VALUES (:j, :u, :k, :t, :f, :s, :d, :at)"""),
+                   {"j": original_journal_id, "u": info[1], "k": info[0], "t": info[2], "f": frm, "s": to,
+                    "d": f"reversal journal {reversal_journal_id}: {reason}"[:500], "at": t})
 
 
 for _h in (FullRefundHandler(), PartialRefundHandler(), ReversalHandler()):

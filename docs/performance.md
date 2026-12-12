@@ -88,3 +88,25 @@ errors appeared in every phase (the `/dev/shm` defect above), unrelated to the m
 ## 5. Not measured / open
 Multi-instance API behaviour, pool exhaustion limits, WAL archiving/PITR, restore time (see
 `docs/backup-recovery.md`), tables beyond 500k entries, cold-export throughput at scale, and any production traffic.
+
+## Phase 1 measurements (2026-12-12, development machine, isolated database)
+
+`scripts/load_100_users.py` starts a real uvicorn server against a disposable database and drives P2P transfers back-to-back from N simulated users (one funded wallet pair each).
+
+| Users | Throughput | p50 | p95 | p99 | Errors |
+|---|---|---|---|---|---|
+| 1 | 5.5 tx/s | 167 ms | 247 ms | 358 ms | 0 |
+| 8 | 13.2 tx/s | 548 ms | 750 ms | 837 ms | 0 |
+| 100 | 10.1 tx/s | 6,091 ms | 6,801 ms | 7,108 ms | 0 |
+
+**Speed Demon (p99 < 100 ms at 100 concurrent users): NOT MET.** The cause is structural, not a tuning gap: every posting appends to one hash chain and serialises on the single `ledger_chain_state` row (and each request makes several database round trips with two commits), so throughput is bounded at roughly 10-25 postings/s on this Windows/Docker machine regardless of the number of users; at 100 users the queueing delay dominates. Reaching the target would require a different design (batched chain appends or per-shard chains). Synthetic, single machine, single run: relative evidence, not capacity.
+
+### Cost of partitioning the live ledger (migration 030), measured A/B
+Two disposable databases, identical data, same machine: one migrated to 029 (unpartitioned), one to 034 (partitioned).
+
+| Measurement | Unpartitioned | Partitioned |
+|---|---|---|
+| `post_transaction` deposit, 4,000 postings, mean / median / p95 | 42.9 / 38.0 / 75.8 ms | 42.8 / 37.8 / 75.9 ms |
+| P2P through the API executor on 8,000 entries, 150 requests, mean (two runs; machine busy, +-30 % noise) | 98 / 151 ms | 119 / 170 ms |
+
+The core posting path is unchanged. Queries that cannot be pruned by `effective_date` (most application queries filter by account, journal or metadata) now touch every partition, so each extra partition adds planning and scan overhead (about 0.1 ms of planning per partition in `EXPLAIN`). The first full-suite run after the migration exposed one query that became **19x slower** (the closure "outstanding loan" check: 0.26 s -> 4.8 s on a 17,000-entry ledger, because the planner turned a correlated sub-select into a nested loop over every partition); it was rewritten (candidates materialised, account filtered by index; migration 030 also adds `idx_ledger_reference_id` and ANALYZEs the partitioned parent). Two consequences are built in: the migration creates only the months from the earliest entry to 12 months ahead (14 partitions on a new ledger, not 48), and `manage_partitions.py create` extends the set monthly. Other partition-unfriendly queries may exist; `EXPLAIN` any slow report after partitioning a large ledger.

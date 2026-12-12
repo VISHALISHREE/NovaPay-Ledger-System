@@ -1,5 +1,7 @@
 # Final review: retrospective and self-assessment
 
+> **Phase 1 update (2026-12-12).** Sections below describe the state at `c9f9888` (Stage 8) and are kept as written, except where marked. Since then (uncommitted working tree on top of `be35092`): migrations 027-034 (UUID v7 for new rows, native monthly partitioning tested in isolation and **not applied to the main `novapay` database**, persisted lifecycle and `reversals`, closure, LRS/remittance, settlement, contra accounts), HTTP 429, circuit breakers for simulated gateway/bank/FX, retry queue and dead-letter queue, quarantine, read-only mode, Reversal Summary and external reconciliation reports, extra anomaly heuristics, CI workflow (**written, never executed**). Phase 1 full suite on an isolated database: **886 passed, 0 failed, 8 skipped**, **95%** coverage, hash chain **VERIFIED over 22,227 entries**. The **Speed Demon** target is **not achieved** (p99 7,108 ms at 100 users). S3/Athena is unavailable and external integrations are simulated. Statements below that say partitioning, UUID v7, the Reversal Summary, reconciliation, rate limiting, graceful degradation or CI were missing are historical; `docs/compliance/phase1-matrix.md` is current.
+
 Originally written at the end of the P0 documentation remediation and **updated 2026-12-11 for the final submission (code at commit `c9f9888`, Stages 1-8 complete)**. It is a candid assessment, not a score claim: no rubric points are
 asserted. Where text below describes the earlier state it is marked *historical*. Test and coverage figures are in `docs/coverage/README.md`; compliance gaps are in `docs/submission-notes.md` (sections C and D).
 
@@ -18,8 +20,8 @@ asserted. Where text below describes the earlier state it is marked *historical*
 ## 2. What was challenging
 * **A global hash chain versus concurrency.** One total order means every posting serialises on one row (about 23 postings/s measured). The
   design buys tamper evidence at the cost of write throughput.
-* **Partitioning versus global uniqueness.** PostgreSQL's partition-key rule would have removed the uniqueness guarantees the chain depends
-  on, so the PDF's native partitioning requirement was not met (ADR-003).
+* **Partitioning versus global uniqueness (resolved in Phase 1 by migration 030 and a `ledger_chain_guard` table; ADR-009).** PostgreSQL's partition-key rule would have removed the uniqueness guarantees the chain depends
+  on, so the PDF's native partitioning requirement was not met at Stage 8 (ADR-003; superseded by ADR-009 and migration 030 in Phase 1).
 * **Specification errors.** Several PDF examples were wrong or unbalanced (submission-notes table); each needed an accounting decision (ADR-006, ADR-007).
 * **Environment friction.** Windows, Docker and IPv6 `localhost` hangs, a host pip SSL problem (coverage only measurable in Docker), and
   Docker's 64 MB `/dev/shm`.
@@ -37,14 +39,14 @@ asserted. Where text below describes the earlier state it is marked *historical*
 ## 4. Self-assessment against the PDF scoring dimensions (p.32)
 | Dimension | Honest status |
 |---|---|
-| Schema design | Strong constraints and indexes, documented (`docs/schema/`); not partitioned; UUID v4; no entry-level status |
+| Schema design | Strong constraints and indexes, documented (`docs/schema/`); *(Stage 8: not partitioned, UUID v4; Phase 1: native partitioning in migration 030 tested in isolation, not applied to `novapay`; UUID v7 for new rows)*; no entry-level status column (derived view) |
 | Accounting correctness | Balanced per-currency journals, trial balance and balance sheet verified after stress runs; wallets modelled as ASSET (ADR-006); 20 types plus 3 internal handlers, but fewer than 3 tests per type on average |
 | Immutability | Triggers + hash chain + tamper tests on copies; hot-table UPDATE/DELETE now directly tested (`test_ledger_immutability_p1.py`); write-once `request_hash` trigger (026) |
 | Multi-currency | Snapshots, staleness rejection, Decimal arithmetic, revaluation handler, report-only nightly FX exposure job (opt-in); revaluation posting is not scheduled; no per-currency minor units, no LRS/TCS |
 | Concurrency and safety | 50-withdrawal and 20-P2P tests, no deadlocks observed; throughput limited by design |
 | Reversal and refund | Full and partial, three fee policies, derived cap, race tests; no separate reversals table/report |
 | Reporting suite | Trial balance, P&L, balance sheet, statements, CSV, currency exposure, snapshots; no settlement or external reconciliation reports |
-| Code quality and tests | Coverage and counts in `docs/coverage/README.md` (freshly measured); real process-kill crash-recovery tests; no CI or lint; roughly half of the commit history is non-Conventional |
+| Code quality and tests | Coverage and counts in `docs/coverage/README.md` (Phase 1: 886 passed, 95%); real process-kill crash-recovery tests; CI workflow and pre-commit config written but **never executed**; roughly half of the earlier commit history is non-Conventional |
 | Documentation | README (overview, architecture, workflow, concurrency model, API overview, Docker, migrations, testing, limitations), 8 ADRs, 9 incident documents, API/OpenAPI, schema diagram through migration 026, reviews, Part C analysis, crash-recovery evidence, consolidated submission PDFs; some documents are retrospective |
 | Incident response | All 7 cards have design responses and post-mortems; residual gaps listed in each |
 

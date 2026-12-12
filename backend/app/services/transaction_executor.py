@@ -15,6 +15,7 @@ UNIQUE(journal_transactions.idempotency_key) is the backstop that prevents a
 duplicate posting even if step 3 never happens.
 """
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -22,6 +23,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from pydantic import ValidationError
 from sqlalchemy import select, text, update
@@ -33,6 +35,7 @@ from app.errors import (
     ApiError, bad_request, business_rule, idempotency_conflict, retryable_conflict,
     insufficient_balance, validation_error,
 )
+from app.integrations import DependencyUnavailable, to_api_error
 from app.models.idempotency import IdempotencyKey
 from app.models.ledger import JournalTransaction, LedgerEntry
 from app.services.account_service import AccountValidationError, lock_accounts
@@ -40,10 +43,15 @@ from app.services.balance_service import InsufficientBalanceError
 from app.services.ledger_service import (
     IdempotencyConflictError, LedgerValidationError, post_transaction,
 )
+from app.services import lifecycle
 from app.services.lifecycle import classify_failure, lifecycle_state
+from app.services import retry_queue
 from app.services.transactions import get_handler
 
 ENDPOINT = "POST /api/v1/transactions"
+
+# The validated payload of the request being processed, so _log can state amount and currency even when nothing posted.
+_payload_var: contextvars.ContextVar = contextvars.ContextVar("novapay_payload", default=None)
 
 # Admission gate: bounds in-flight requests so the two-connections-per-request
 # design can never exhaust the DB pool (hold-and-wait starvation).
@@ -71,6 +79,8 @@ def translate(exc: Exception) -> ApiError | None:
 
     if isinstance(exc, ApiError):
         return exc
+    if isinstance(exc, DependencyUnavailable):
+        return to_api_error(exc)
     if isinstance(exc, InsufficientBalanceError):
         return insufficient_balance(
             "Insufficient balance for this transaction.",
@@ -108,6 +118,7 @@ def render_journal(db, journal_id) -> dict:
         .order_by(LedgerEntry.chain_position)
     ).scalars().all()
 
+    warnings = sorted({e.entry_metadata["rate_warning"] for e in entries if (e.entry_metadata or {}).get("rate_warning")})
     return {
         "journal_id": str(journal.journal_id),
         "transaction_type": journal.transaction_type,
@@ -128,6 +139,7 @@ def render_journal(db, journal_id) -> dict:
             }
             for e in entries
         ],
+        **({"warnings": warnings} if warnings else {}),
     }
 
 
@@ -282,12 +294,12 @@ def _check_key_charset(client_key):
         raise bad_request("X-Idempotency-Key must not contain ':'.")
 
 
-def process_transaction(user_id, client_key, body) -> Result:
+def process_transaction(user_id, client_key, body, from_queue=False) -> Result:
     with _gate:
-        return _process_transaction(user_id, client_key, body)
+        return _process_transaction(user_id, client_key, body, from_queue)
 
 
-def _process_transaction(user_id, client_key, body) -> Result:
+def _process_transaction(user_id, client_key, body, from_queue=False) -> Result:
     started = time.perf_counter()
 
     if not user_id or len(user_id) > 100:
@@ -308,7 +320,9 @@ def _process_transaction(user_id, client_key, body) -> Result:
 
     try:
         payload = handler.payload_model.model_validate(body.get("payload") or {})
+        _payload_var.set(payload)
     except ValidationError as exc:
+        lifecycle.record_rejected(user_id, client_key, handler.transaction_type, "invalid payload")
         raise validation_error(
             "Invalid transaction payload.",
             {"errors": [
@@ -319,10 +333,31 @@ def _process_transaction(user_id, client_key, body) -> Result:
         )
 
     request_hash = canonical_hash(body)
+
+    if not from_queue:
+        # A request already queued for retry (payment dependency down): answer with the queued state, never a second
+        # posting. A different body under the same key is the usual 409.
+        probe = SessionLocal()
+        try:
+            queued = retry_queue.find_active(probe, user_id, client_key)
+        finally:
+            probe.close()
+        if queued is not None:
+            if queued["request_hash"].strip() != request_hash:
+                raise idempotency_conflict("Idempotency key was already used for a different request.")
+            return Result(202, retry_queue.queued_body(queued))
+
     idem = SessionLocal()
+    t_initiated = datetime.now(timezone.utc)
 
     try:
-        mode, value = _acquire(idem, user_id, client_key, request_hash)
+        try:
+            mode, value = _acquire(idem, user_id, client_key, request_hash)
+        except ApiError as conflict:
+            if conflict.code == "TXN_4090":        # same key, different request: refused at validation (A4.1 REJECTED)
+                lifecycle.record_rejected(user_id, client_key, handler.transaction_type, "idempotency key conflict")
+            raise
+        t_processing = datetime.now(timezone.utc)
 
         if mode == "REPLAY":
             idem.commit()
@@ -369,6 +404,10 @@ def _process_transaction(user_id, client_key, body) -> Result:
         except Exception as exc:
             work.rollback()
             api_error = translate(exc)
+            if (isinstance(exc, DependencyUnavailable) and not from_queue
+                    and exc.dependency == getattr(handler, "queue_on_unavailable", None)):
+                return _queue_for_retry(idem, handler, user_id, client_key, request_hash, body, exc, api_error, started,
+                                        t_initiated, t_processing)
             if api_error is None:
                 idem.rollback()   # unexpected: leave no key behind
                 _log(handler, user_id, client_key, None, "ERROR", started, exc)
@@ -393,6 +432,9 @@ def _process_transaction(user_id, client_key, body) -> Result:
             row.failure_retryable = bool(api_error.retryable)
             row.failure_class_backfilled = False
             row.updated_at = datetime.now(timezone.utc)
+            lifecycle.record_sequence(idem, user_id, client_key, handler.transaction_type, None, [
+                ("INITIATED", t_initiated), ("PROCESSING", t_processing),
+                ("FAILED", datetime.now(timezone.utc), f"{api_error.code} {api_error.message}")])
             idem.commit()
             _log(handler, user_id, client_key, None, "FAILED", started, api_error)
             raise api_error
@@ -409,8 +451,13 @@ def _process_transaction(user_id, client_key, body) -> Result:
         row.response_body = response
         row.journal_id = journal_id
         row.updated_at = datetime.now(timezone.utc)
+        lifecycle.record_sequence(idem, user_id, client_key, handler.transaction_type, journal_id, [
+            ("INITIATED", t_initiated), ("PROCESSING", t_processing),
+            ("POSTED", datetime.now(timezone.utc), "recovered after a crash" if adopted else None)])
         idem.commit()
 
+        if handler.transaction_type == "FX_CONVERSION":
+            _book_realised_fx(journal_id)
         if adopted:
             _log(handler, user_id, client_key, response, "RECOVERED", started)
             return Result(200, response, replayed=True)
@@ -427,12 +474,51 @@ def _process_transaction(user_id, client_key, body) -> Result:
         idem.close()
 
 
+def _book_realised_fx(conversion_journal_id):
+    """Spec A3.3: the realised gain/loss is created automatically when a conversion is processed. It is a follow-on journal
+    (exactly-once by key); if it cannot be posted now the conversion stays valid and fx_realised.backfill_missing() books it
+    later (run by the ops worker), so a failure here is logged, never raised to the customer."""
+    try:
+        from app.services import fx_realised
+        fx_realised.post_realised_pl(conversion_journal_id)
+    except Exception:                                    # noqa: BLE001
+        logger.exception("realised FX follow-on failed for %s; backfill will retry", conversion_journal_id)
+
+
+def _queue_for_retry(idem, handler, user_id, client_key, request_hash, body, exc, api_error, started,
+                     t_initiated, t_processing):
+    """The payment dependency is down: store the request in the retry queue (same transaction as the FAILED/retryable
+    idempotency row), answer 202 and let the retry worker post it later through the normal pipeline."""
+    from app.errors import error_body
+    row = idem.execute(select(IdempotencyKey).where(IdempotencyKey.user_id == user_id,
+                                                   IdempotencyKey.idempotency_key == client_key)).scalar_one()
+    row.status = "FAILED"
+    row.response_status = api_error.status
+    row.response_body = error_body(api_error, "stored")
+    row.failure_class = classify_failure(api_error.status, True)
+    row.failure_retryable = True
+    row.failure_class_backfilled = False
+    row.updated_at = datetime.now(timezone.utc)
+    queued = retry_queue.enqueue(idem, user_id, client_key, request_hash, body, exc.dependency, api_error.message)
+    lifecycle.record_sequence(idem, user_id, client_key, handler.transaction_type, None, [
+        ("INITIATED", t_initiated), ("PROCESSING", t_processing),
+        ("FAILED", datetime.now(timezone.utc), f"queued for retry: {exc.dependency} unavailable")])
+    idem.commit()
+    _log(handler, user_id, client_key, None, "QUEUED", started, api_error)
+    return Result(202, retry_queue.queued_body(queued))
+
+
 def _log(handler, user_id, key, response, status, started, error=None):
+    from app import metrics
+    metrics.record(handler.transaction_type, status, round((time.perf_counter() - started) * 1000, 2))
     entries = (response or {}).get("entries", [])
+    amount, currency = _log_amount(entries, _payload_var.get())
     logger.info(json.dumps({
         "event": "transaction",
         "transaction_id": (response or {}).get("journal_id"),
         "type": handler.transaction_type,
+        "amount": amount,
+        "currency": currency,
         "status": status,
         "user_id": user_id,
         "idempotency_key": key,
@@ -440,3 +526,20 @@ def _log(handler, user_id, key, response, status, started, error=None):
         "duration_ms": round((time.perf_counter() - started) * 1000, 2),
         "error": str(error) if error else None,
     }))
+
+
+def _log_amount(entries, payload):
+    """Spec A10.3 asks every transaction log to carry amount and currency. Posted: the journal's total debits per currency (a string
+    and a code for a single-currency journal, objects keyed by currency otherwise). Not posted: the amount/currency the request carried."""
+    if entries:
+        totals = {}
+        for e in entries:
+            if e["entry_type"] == "DEBIT":
+                totals[e["currency"]] = totals.get(e["currency"], 0) + Decimal(e["amount"])
+        if len(totals) == 1:
+            (cur, total), = totals.items()
+            return format(total, ".4f"), cur
+        return {c: format(t, ".4f") for c, t in sorted(totals.items())}, sorted(totals)
+    amount = next((getattr(payload, a) for a in ("amount", "principal", "gross_amount") if payload is not None and hasattr(payload, a)), None)
+    currency = getattr(payload, "currency", None) if payload is not None else None
+    return (format(Decimal(amount), ".4f") if amount is not None else None), currency

@@ -81,6 +81,22 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Background operations worker (opt-in): stale PROCESSING cleanup + payment retry / dead-letter queue.
+  #   docker compose --profile worker up -d worker
+  worker:
+    <<: *app
+    profiles: ["worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://novapay:${POSTGRES_PASSWORD:?}@db:5432/novapay
+      NOVAPAY_OPS_WORKER_POLL_SECONDS: ${NOVAPAY_OPS_WORKER_POLL_SECONDS:-15}
+    command: ["python", "scripts/ops_worker.py", "run"]
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   # Run with: docker compose --profile test run --rm tests
   tests:
     <<: *app

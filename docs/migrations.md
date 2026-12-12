@@ -1,6 +1,6 @@
 # Migration guide
 
-**Status (2026-12-11):** 26 migration files (`001`...`026`). `novapay_test` has all 26 applied; the main `novapay` database is at `020_index_account_statement_order.sql` - migrations 021-026 are pending there and are applied only when the project owner runs `migrate.py up` (or `docker compose up`, whose `migrate` service does the same). They are additive and none touches ledger rows, hashes or chain positions.
+**Status (2026-12-12, Phase 1):** 35 migration files are present: numbered migrations 001–034, plus `001a_create_journal_transactions.sql` (the highest migration number is 034; the file count is 35). They were verified on a clean database and on an isolated Phase 1 database (35 applied, 0 pending); the 27-file state (001–026 plus 001a) was verified earlier on a clean clone. The main `novapay` database is at `020_index_account_statement_order.sql` - migrations 021-034 are pending there and are applied only when the project owner runs `migrate.py up` (or `docker compose up`, whose `migrate` service does the same). 021-029 and 031-034 are additive; **030 rebuilds `ledger_entries` as a partitioned table** (copy verified inside the migration, hashes unchanged, old table kept; ADR-009) - with 0 ledger rows on `novapay` it is instant. None of them rewrites a ledger row, hash or chain position.
 
 Runner: `scripts/migrate.py` (stdlib + psycopg). Files in `migrations/` run in filename order.
 Each applied file is recorded in `schema_migrations(filename, checksum)`; editing an applied
@@ -57,6 +57,14 @@ python scripts/migrate.py rollback-info <prefix>   # print the documented rollba
 | 024 | create_job_runs | `job_runs` register, `UNIQUE(job_name, run_date)` duplicate-execution guard (scheduler, ADR-008 Decision 3) | `DROP TABLE job_runs` (operational bookkeeping only) |
 | 025 | job_run_events | append-only audit trail of operator retries (UPDATE/DELETE rejected by trigger) | header: `DROP TABLE job_run_events` + function (loses audit rows) |
 | 026 | journal_request_hash | `journal_transactions.request_hash` (nullable CHAR(64), `NOT VALID` format CHECK) + write-once `BEFORE UPDATE OF request_hash` trigger; crash recovery (ADR-008 Decision 4); historical rows stay NULL | header: drop trigger, constraint, column (loses recovery metadata only) |
+| 027 | uuid_v7_defaults | `uuid_generate_v7()` and `DEFAULT` of every generated uuid key (new rows get time-sortable v7 ids; old v4 ids untouched) | header: set the defaults back to `gen_random_uuid()`, drop the function (safe) |
+| 028 | operations_resilience | `system_settings` (mode), `ops_alerts`, `quarantined_entries`, `payment_retry_queue`, `dead_letter_queue` | header: `DROP TABLE` the five tables (operational bookkeeping only) |
+| 029 | lifecycle_and_reversals | `transaction_lifecycle_events` (append-only, NULL-safe transition CHECK) and `reversals` (UNIQUE (original, key)); backfills existing reversals | header: `DROP TABLE reversals, transaction_lifecycle_events` |
+| 030 | partition_ledger_entries | native monthly range partitioning of the live ledger; `ledger_chain_guard` keeps global uniqueness; verified copy; old table kept as `ledger_entries_pre_partition` (ADR-009) | header: copy back newer rows, drop the partitioned copy, rename back (tested on a throw-away DB) |
+| 031 | account_closure | `financial_accounts.closed_at`, status `CLOSING`, `pending_refunds`, `account_closures`, trigger refusing entries on CLOSED accounts | header: drop trigger/tables, restore the old CHECK, drop the column |
+| 032 | remittance_lrs | `customer_profiles`, `lrs_transfers` (LRS counter), `remittance_receipts` | header: `DROP TABLE` the three tables (counter rebuildable from journals) |
+| 033 | merchant_settlement | `settlement_runs`, `settlement_lines`, `settlement_items` | header: `DROP TABLE` the three tables |
+| 034 | contra_account_types | CoA types CONTRA_ASSET / CONTRA_REVENUE, accounts 1090 and 4090 (+ system accounts) | header: delete the two catalog rows/accounts, restore the 5-value CHECK |
 
 001-004 and 006 have no rollback text in their headers and cannot be edited (checksums); this table
 is their rollback documentation. In practice rollback of 001-004 means restoring a backup

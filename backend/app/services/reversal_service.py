@@ -148,7 +148,8 @@ def reverse_transaction(
                 "This transaction has already been reversed."
             )
 
-        # 6. Post reversal through the normal ledger service.
+        # 6. Post reversal through the normal ledger service (reversals row + lifecycle recorded in the same transaction).
+        from app.services.transactions.refunds import record_reversal
         return post_transaction(
             db=db,
             transaction_type="REVERSAL",
@@ -157,6 +158,7 @@ def reverse_transaction(
             created_by=created_by,
             description=description,
             reference_id=original.journal_id,
+            before_commit=lambda d, jid: record_reversal(d, original.journal_id, jid, reason),
         )
 
     except Exception:

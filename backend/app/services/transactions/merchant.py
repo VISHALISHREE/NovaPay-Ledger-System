@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 from pydantic import Field, field_validator
 
-from app import config
+from app import config, integrations
 from app.errors import business_rule, not_found
 from app.services.transactions.base import (
     Amount, BasePayload, BuiltTransaction, Currency, NonNegativeAmount,
@@ -119,6 +119,7 @@ class MerchantOnlineHandler(_MerchantPaymentBase):
     type_number = 6
     title = "Merchant Payment (Online)"
     payload_model = OnlinePaymentPayload
+    queue_on_unavailable = "payment-gateway"      # gateway down -> queue for retry (spec A10.5)
 
     def build(self, db, p, actor):
         if p.session_expires_at <= datetime.now(timezone.utc):
@@ -131,9 +132,16 @@ class MerchantOnlineHandler(_MerchantPaymentBase):
                                 "Gateway fee must be less than the payment.")
         _validate_merchant(db, p.merchant_id)
         wallet = self._wallet(db, p, actor)
+        auth = integrations.authorize_card(
+            None, p.amount, p.currency, f"{p.session_id}-{p.account_id}")
+        if auth["response_code"] not in config.APPROVED_GATEWAY_CODES:
+            raise business_rule("GATEWAY_DECLINED", "TXN_4006",
+                                f"Gateway response {auth['response_code']} is not approved.",
+                                {"gateway_response_code": auth["response_code"]})
         entries, fee, tax = self._entries(
             db, p, wallet,
             {"merchant_reference": p.merchant_reference,
+             "payment_gateway_reference": auth.get("gateway_reference"),
              "payment_session_id": p.session_id,
              "acquirer_reference_number": p.acquirer_reference_number})
 

@@ -56,6 +56,9 @@ class TransactionHandler:
     type_number: int = 0
     title: str = ""
     payload_model: type[BasePayload] = BasePayload
+    # Name of the external dependency whose outage should QUEUE the request for retry instead of failing it
+    # (spec A10.5: payment gateway down -> queue). None = an outage is reported as HTTP 503 + Retry-After.
+    queue_on_unavailable: str | None = None
 
     def build(self, db, payload, actor) -> BuiltTransaction:
         raise NotImplementedError

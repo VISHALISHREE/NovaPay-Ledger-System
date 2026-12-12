@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.security import require_admin
 from app.database import get_db
-from app.services import archive_service
+from app import integrations
+from app.services import archive_service, ops_service, quarantine_service
 
 router = APIRouter(tags=["Health"])
 
@@ -36,6 +37,15 @@ def health(db: Session = Depends(get_db)):
             {"status": row[0], "checked_at": row[1].isoformat()} if row else None)
         migrations = db.execute(text("SELECT COUNT(*) FROM schema_migrations")).scalar_one()
         body["schema_migrations_applied"] = migrations
+        mode = ops_service.current_mode(db, use_cache=False)
+        body["mode"] = mode["mode"]
+        body["quarantined_entries"] = quarantine_service.count_active(db)
+        body["dead_letters"] = db.execute(text("SELECT count(*) FROM dead_letter_queue WHERE status = 'DEAD'")).scalar_one()
+        body["dependencies"] = integrations.breaker_states()
+        if mode["mode"] == "READ_ONLY":
+            body["status"] = "read_only"
+        elif body["quarantined_entries"] or body["dead_letters"]:
+            body["status"] = "attention"
     except Exception:
         db.rollback()
         body["status"] = "degraded"

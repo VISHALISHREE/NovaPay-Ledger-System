@@ -45,14 +45,18 @@ append-only table, `ledger_entries`.
 
 ```
 client / gateway -> [AuthMiddleware: header | jwt] -> routes -> executor -> handler.build()
-                                                         |                     |
-                                             idempotency (ADR-005)      balanced entries
-                                                         v
-                         ledger_service.post_transaction   (one DB transaction)
-                           1 lock accounts (sorted ids + handler extra lock ids)
-                           2 lock ledger_chain_state row (FOR UPDATE)   <- single serialisation point
-                           3 insert journal + entries; position = last_position + 1; hash = SHA-256(prev, data)
-                           4 handler.finalize (derived rows)            5 commit
+                                                                    |              |
+                                                       idempotency (ADR-005)   balanced entries
+                                                                    |______________|
+                                                                           |
+                                                                           v
+                              ledger_service.post_transaction   (one DB transaction)
+                                1. lock accounts (sorted ids + handler extra lock ids)
+                                2. lock ledger_chain_state row (FOR UPDATE)   <- single serialisation point
+                                3. insert journal + entries; position = last_position + 1;
+                                   hash = SHA-256(prev, data)
+                                4. handler.finalize (derived rows)
+                                5. commit
 ```
 
 | Layer | Location |
@@ -64,7 +68,7 @@ client / gateway -> [AuthMiddleware: header | jwt] -> routes -> executor -> hand
 | FX rates, exposure, report-only revaluation job | `fx_service.py`, `fx_revaluation_report.py` |
 | Archival: warm partitions, cold CSV / optional Parquet export, verify, restore | `archive_service.py`, `scripts/archive_partition.py`, `scripts/manage_partitions.py` |
 | Scheduler (opt-in jobs, duplicate-guarded, operator retry audit) | `scheduled_jobs.py`, `scripts/scheduler.py` |
-| Migrations and seeds | `migrations/` (26 files), `seeds/`, `scripts/migrate.py` |
+| Migrations and seeds | `migrations/` (35 files: 001–034 plus 001a), `seeds/`, `scripts/migrate.py` |
 
 **Data tiers:** hot `ledger_entries` (authority) -> verified monthly-partitioned copy `ledger_entries_archive` ->
 cold exports (gzip CSV, optional Parquet). See `docs/architecture/overview.md`, `docs/archival.md`, ADR-003.
@@ -142,13 +146,15 @@ Scheduled jobs (UTC, opt-in): `eod_trial_balance` 23:55, `hash_chain_verificatio
 `docker compose --profile scheduler up -d scheduler` after setting `NOVAPAY_SCHEDULER_JOBS`. See `docs/deployment.md`.
 
 ## 8. Database migrations
-Forward-only, ordered, checksummed SQL files in `migrations/` (26 files: `001` ... `026`); applied versions and checksums are recorded in `schema_migrations`.
+Forward-only, ordered, checksummed SQL files in `migrations/` (35 files: numbered `001`–`034`, plus `001a_create_journal_transactions.sql`; the highest number is 034); applied versions and checksums are recorded in `schema_migrations`.
 ```bash
 python scripts/migrate.py status          # applied / pending / checksum drift
 python scripts/migrate.py up [--seed]     # apply pending migrations (and idempotent seeds)
 ```
 Inventory with purpose and rollback notes: `docs/migrations.md`; strategy: ADR-004. Migrations 021-026 add the status view, idempotency failure class/retryability,
-`job_runs`, `job_run_events` and `journal_transactions.request_hash` (write-once trigger). Never edit an applied migration; add a new one.
+`job_runs`, `job_run_events` and `journal_transactions.request_hash` (write-once trigger); 027-034 (Phase 1) add UUID v7 defaults, resilience tables, the persisted
+lifecycle and `reversals`, **native monthly partitioning of the live ledger (ADR-009)**, account closure, LRS/remittance, merchant settlement and contra account types.
+Never edit an applied migration; add a new one.
 
 ## 9. Testing and coverage
 ```bash
@@ -167,15 +173,15 @@ Real process-kill crash-recovery evidence: `docs/crash-recovery-evidence.md`.
 Read in full: `docs/security.md` ("Known limits"), `docs/submission-notes.md`, `docs/reviews/final-review.md`, `docs/compliance-tracker.md`.
 
 Security limitations
-* Default auth mode `header` **trusts the caller-supplied `X-User-Id`**; use it only behind an authenticating gateway or locally. `jwt` mode (HS256 only; no JWKS/RS256, login, refresh or revocation) needs an external identity provider; TLS termination and rate limiting (429) are the gateway's job and are not implemented here.
+* Default auth mode `header` **trusts the caller-supplied `X-User-Id`**; use it only behind an authenticating gateway or locally. `jwt` mode (HS256 only; no JWKS/RS256, login, refresh or revocation) needs an external identity provider; TLS termination is the gateway's job and is not implemented here. HTTP 429 rate limiting exists (Phase 1) but is an in-process, per-worker token bucket, not a distributed limiter.
 * No encryption at rest, no secrets manager; credentials come from `.env` (never committed). Identity normalisation (ADR-008 decision 5) is open.
 
 Known deviations / not implemented (honest list)
-* Live `ledger_entries` is not partitioned (ADR-003 explains; archive copy is partitioned). No S3 object store (cold files are local). UUID v4, not v7. No entry-level status column (derived view); lifecycle `INITIATED` not persisted.
-* Reversal Summary report and external-statement reconciliation are not implemented. Graceful degradation features (cached FX rate fallback, dead-letter queue, quarantine, read-only mode) are not implemented; the circuit breaker covers FX only.
-* Anomaly detection implements the large-round-amount heuristic only (after-hours / unusual-account not implemented). FX revaluation posting is not scheduled (report-only job). Scheduled jobs are opt-in.
-* Performance: "Speed Demon" target (p99 < 100 ms at 100 users) not met (measured p99 about 1.2 s at 8 workers). Load tests are stdlib/pytest based, not k6/Artillery/Locust. Column-add-under-load was not demonstrated (index migration 020 was).
-* Repository layout differs from the specification's mandatory tree; there is no CI, linter or pre-commit configuration; Part A/C deliberate-error lists could not be fully verified against the specification.
+* Native monthly partitioning of `ledger_entries` is implemented by migration 030 (ADR-009) and was tested in isolation (including a populated-database rehearsal and rollback); **it has not been applied to the main `novapay` database, which is still at migration 020** (applying 021-034 is the owner's decision). Cold storage is local gzip CSV or optional local Parquet: there is **no S3 / Athena**. New rows get UUID v7 (migration 027); historical rows keep their v4 ids because the ids are inside the hash chain. No physical entry-level status column (derived view `ledger_entries_with_status`).
+* Phase 1 added the Reversal Summary and external reconciliation reports, a persisted lifecycle and `reversals` table, rate limiting (429), circuit breakers for the payment gateway, bank-transfer API and FX provider, cached-FX fallback, retry queue plus dead-letter queue, quarantine and alerts, and read-only mode (`docs/compliance/phase1-matrix.md`). **The payment gateway, bank-transfer API and FX provider are simulated** behind interfaces (`app/integrations.py`); the breakers and queues are real, but no real external integration exists. The retry queue, stale-key cleanup and nightly jobs run only when the opt-in ops worker / scheduler is started.
+* Anomaly detection now has the large-round-amount, after-hours and unusual-account heuristics (review prompts, opt-in). Scheduled jobs are opt-in, including the nightly FX revaluation posting job.
+* Performance: the "Speed Demon" target (p99 < 100 ms at 100 concurrent users) is **not achieved**: measured p99 was 358 ms for 1 user, 837 ms for 8 users and 7,108 ms for 100 users (about 10 postings/s) because every posting serialises on the hash-chain row (`docs/performance.md`). Load tests are stdlib/pytest based, not k6/Artillery/Locust. Column-add-under-load was not demonstrated (index migration 020 was).
+* Repository layout differs from the specification's mandatory tree. A CI workflow (`.github/workflows/ci.yml`), a pre-commit configuration and contributing notes are written, but **the workflow has never been executed** (the repository has no remote, and `ruff` could not be installed in the working environment); earlier commit messages are descriptive, not all Conventional Commits. Part A/C deliberate-error lists could not be fully verified against the specification.
 * One historical chain-position gap (26226-26227) is acknowledged append-only with a proven hash link; it is never rewritten.
 
 ## 11. Operations and further documentation

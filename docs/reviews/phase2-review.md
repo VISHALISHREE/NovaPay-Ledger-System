@@ -48,13 +48,13 @@ root path. Authorization policy per endpoint: `docs/security.md` and `docs/api/e
 | 10 | Full suite, coverage over 80%, trial balance with 1,000 random transactions | DONE | coverage and counts: `docs/coverage/README.md`; 1000-transaction run in `docs/benchmarks/stress_report_stage8.jsonl` |
 | 10 | Coverage export to `docs/coverage/` | DONE | HTML + JSON added in remediation |
 | 10 | incident-010 | DONE | added in remediation |
-| 10 | "No outstanding incident cards" | PARTIAL | all seven cards now have a post-mortem; gaps recorded in each (rate limiting absent, no test for missing `created_by`, lifecycle states absent) |
+| 10 | "No outstanding incident cards" | PARTIAL | all seven cards now have a post-mortem; gaps recorded in each (rate limiting absent, no test for missing `created_by` *(historical: `test_created_by_p1.py` was added later)*, lifecycle states absent *(historical: see ADR-008)*) |
 
 ## 4. Incident response summary
 
 | Card | Design response | Post-mortem | Main residual gap |
 |---|---|---|---|
-| 2 duplicate P2P | idempotency (ADR-005) | incident-002 | no stale-PROCESSING job (argued unnecessary, not tested) |
+| 2 duplicate P2P | idempotency (ADR-005) | incident-002 | no stale-PROCESSING job (argued unnecessary, not tested *(historical: proven by the Stage 7 real process-kill tests, `docs/crash-recovery-evidence.md`)*) |
 | 4 trial balance | reconciliation + hash chain | incident-004 | not scheduled; ledger-vs-snapshots only |
 | 6 stale rate | validity windows, `STALE_RATE` | incident-006 | no live feed; admin-ingested rates |
 | 8 refund as credit | refund/reversal contra-posting, derived cap | incident-008 | no reversals table or summary report |

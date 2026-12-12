@@ -8,7 +8,7 @@ Incident card 14 (a 4-hour outage for a schema change) and PDF Day 14 require ve
 online DDL, a load test during a migration, and rollback notes for each.
 
 ## Decision
-* Plain SQL files in `migrations/` (21 files: 001-020 plus 001a), applied in filename order by `scripts/migrate.py`, which
+* Plain SQL files in `migrations/` (21 files at the time of writing, 001-020 plus 001a; 35 files now (001–034 plus 001a), see `docs/migrations.md`), applied in filename order by `scripts/migrate.py`, which
   records `(filename, checksum)` in `schema_migrations` and refuses to run if an applied file was edited (`CHECKSUM_MISMATCH`).
   History is fixed forward only.
 * **Expand/contract**: add nullable columns, new tables and indexes first; never rename or drop in the same release as the
@@ -27,7 +27,7 @@ built instead is not recorded in the project history. Hand-written SQL gives per
 the online-DDL rules above rely on (a post-hoc benefit, not a documented selection criterion). Flyway/Liquibase were not evaluated.
 
 ## Evidence and limits
-* 21 files apply cleanly on an empty database and a second run is a no-op (`test_clean_database_builds_from_migrations_and_is_idempotent`).
+* *(Historical count at the time of writing; 35 files exist now (001–034 plus 001a), see `docs/migrations.md`.)* 21 files apply cleanly on an empty database and a second run is a no-op (`test_clean_database_builds_from_migrations_and_is_idempotent`).
 * Live-traffic proof exists for migration 020 only (0 errors in 496 / 65 / 955 requests before / during / after; one run, small data);
   see incident-014. Migration 019 takes a short lock and is not online. Online column addition (015) was not run under load.
 * The PDF's example name `007_add_new_column_online.sql` and `006_convert_to_partitioned_table.sql` do not exist; numbering differs

@@ -86,10 +86,10 @@ kept in `ledger_chain_state`. Changing or inserting an old entry changes every l
 position. UPDATE/DELETE are blocked by triggers (migration 003). Tests: `test_audit_stage6.py` (`test_modified_amount_detected`,
 `test_missing_entry_detected`, `test_incorrect_chain_position_detected`, `test_date_filtered_slice_detects_tampering_at_boundary`).
 Limit: a database owner who can disable triggers **and** rewrite all hashes could forge a consistent chain; the head hash should be
-anchored externally (see 3.4). Also, no test executes an UPDATE/DELETE against the hot `ledger_entries` table and asserts the exception;
-the trigger presence is checked in `test_migrations_stage8.py` and the archive tables have such a test (`test_archive_is_append_only`).
+anchored externally (see 3.4). Since P1, `test_ledger_immutability_p1.py` executes an UPDATE and a DELETE against the hot `ledger_entries` table and asserts both are rejected with the row unchanged (TRUNCATE is not attempted); trigger presence is also checked in `test_migrations_stage8.py`, and the archive tables have `test_archive_is_append_only`.
 
 ### 3.2 External reconciliation interface [PROPOSAL, not implemented]
+> **Phase 1 update (2026-12-12):** `POST /reports/reconciliation/external` (`external_reconciliation.py`) now compares a caller-supplied external statement with the ledger (matched, amount/direction/currency mismatch, missing on either side, duplicates). The matching-pass design below is otherwise still a proposal, and there is no live bank or gateway feed.
 Accept bank/custodian confirmations only as signed documents (detached signature verified against a pinned public key) submitted
 by a role that cannot post to the ledger; store them in an append-only table with their hash; compare confirmed balance with the
 ledger balance of the custodian account and open a discrepancy case when they differ. Two-person approval for large balances.
@@ -98,6 +98,7 @@ ledger balance of the custodian account and open a discrepancy case when they di
 `anomaly_service.py` runs 14 checks: unbalanced journals, duplicate keys, orphan entries, currency mismatch, reversal anomalies and
 (opt-in) `LARGE_ROUND_AMOUNT`. **Not implemented:** after-hours postings and "user rarely touches this account" heuristics, which the
 PDF asks about.
+> **Phase 1 update (2026-12-12):** the after-hours (`AFTER_HOURS_ENTRY`) and unusual-account (`UNUSUAL_ACCOUNT_ACTIVITY`) heuristics are now implemented in `anomaly_service` as opt-in review prompts; the sentence above is historical.
 
 ### 3.4 Tamper-evident export for a period [PARTIAL]
 Implemented: date-filtered chain verification (`/audit/verify?from_date&to_date`), account statements and CSV, and cold monthly
@@ -167,6 +168,7 @@ About 167 per second. Measured here: roughly 23 postings per second (about 1,400
 target is **not met** by the current design. Implemented mitigations: an admission gate (`NOVAPAY_MAX_CONCURRENT_TRANSACTIONS`) and a connect timeout.
 **Not implemented:** queueing, rate limiting (no HTTP 429 anywhere), priorities. **[PROPOSAL]:** accept withdrawals into a durable queue with per-account
 ordering, sharded chains, and priority for small retail withdrawals.
+> **Phase 1 update (2026-12-12):** HTTP 429 rate limiting (in-process token bucket) and a retry queue with a dead-letter queue now exist; priorities, durable per-account queues for withdrawals and sharded chains remain proposals, and the 100-user throughput target is still not met.
 
 ### 5.3 Nightly liquidity stress test [PROPOSAL, not implemented]
 Nightly job on a restored copy: create withdrawals totalling 40% of customer wallet balances, run them through the real API, then run the integrity battery

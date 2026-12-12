@@ -44,7 +44,7 @@ def main(argv=None) -> int:
         elif args.cmd == "purge-report":
             print(json.dumps(svc.purge_candidates(db, as_of), indent=2))
         elif args.cmd == "create":
-            made = svc.create_partitions(db, args.months_ahead, as_of)
+            made = svc.create_partitions(db, args.months_ahead, as_of, include_live=True)   # archive AND live ledger partitions
             db.commit()
             print("created: " + (", ".join(made) if made else "(none - all present)"))
         else:

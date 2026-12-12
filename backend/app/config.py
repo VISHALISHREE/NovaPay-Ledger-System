@@ -98,3 +98,58 @@ SCHEDULER_BACKOFF_BASE_SECONDS = int(os.getenv("NOVAPAY_SCHEDULER_BACKOFF_BASE_S
 SCHEDULER_BACKOFF_CAP_SECONDS = int(os.getenv("NOVAPAY_SCHEDULER_BACKOFF_CAP_SECONDS", "3600"))
 SCHEDULER_STALE_AFTER_SECONDS = int(os.getenv("NOVAPAY_SCHEDULER_STALE_AFTER_SECONDS", "900"))
 
+
+# --- Phase 1 (spec A10 resilience, A9.3 cleanup, A6.3 anomaly heuristics) --------------------------------
+# HTTP 429 (spec A10.1): per-identity token bucket. 0 disables. In-process (per worker); a gateway limiter is
+# still recommended in front of the service.
+RATE_LIMIT_PER_MINUTE = int(os.getenv("NOVAPAY_RATE_LIMIT_PER_MINUTE", "3000"))
+RATE_LIMIT_BURST = int(os.getenv("NOVAPAY_RATE_LIMIT_BURST", "500"))
+
+# Read-only degradation mode (spec A10.5). The database setting `system_settings.mode` is authoritative; this
+# variable forces the mode at start-up regardless of the database (e.g. during a maintenance window).
+FORCE_READ_ONLY = os.getenv("NOVAPAY_READ_ONLY", "false").lower() == "true"
+MODE_CACHE_SECONDS = float(os.getenv("NOVAPAY_MODE_CACHE_SECONDS", "1"))
+
+# Circuit breakers (spec A10.4 example values) for the three external dependencies.
+BREAKER_FAILURE_THRESHOLD = int(os.getenv("NOVAPAY_BREAKER_FAILURE_THRESHOLD", "5"))
+BREAKER_WINDOW_SECONDS = int(os.getenv("NOVAPAY_BREAKER_WINDOW_SECONDS", "60"))
+BREAKER_COOLDOWN_SECONDS = int(os.getenv("NOVAPAY_BREAKER_COOLDOWN_SECONDS", "30"))
+
+# Payment retry queue / dead-letter queue (spec A10.5)
+GATEWAY_RETRY_MAX_ATTEMPTS = int(os.getenv("NOVAPAY_GATEWAY_RETRY_MAX_ATTEMPTS", "5"))
+GATEWAY_RETRY_BACKOFF_SECONDS = int(os.getenv("NOVAPAY_GATEWAY_RETRY_BACKOFF_SECONDS", "30"))
+
+# FX provider fallback (spec A10.5): a cached rate older than the normal validity window may be used only while the
+# provider is degraded, only up to this age, and always with a wider spread and an explicit warning.
+FX_FALLBACK_MAX_AGE_HOURS = int(os.getenv("NOVAPAY_FX_FALLBACK_MAX_AGE_HOURS", "24"))
+FX_FALLBACK_EXTRA_SPREAD = _decimal("NOVAPAY_FX_FALLBACK_EXTRA_SPREAD", "0.01")   # added to FX_MARKUP_RATE
+
+# Stale PROCESSING idempotency keys (spec A9.3): older than this many seconds are marked FAILED by the cleanup job.
+STALE_PROCESSING_SECONDS = int(os.getenv("NOVAPAY_STALE_PROCESSING_SECONDS", "300"))
+
+# Anomaly heuristics (spec A6.3 / Part C case study 3). Business hours are evaluated in this timezone.
+BUSINESS_TZ = os.getenv("NOVAPAY_BUSINESS_TZ", "Asia/Kolkata")
+BUSINESS_HOURS_START = int(os.getenv("NOVAPAY_BUSINESS_HOURS_START", "6"))    # inclusive hour 0-23
+BUSINESS_HOURS_END = int(os.getenv("NOVAPAY_BUSINESS_HOURS_END", "23"))       # exclusive hour 1-24
+UNUSUAL_ACCOUNT_QUIET_DAYS = int(os.getenv("NOVAPAY_UNUSUAL_ACCOUNT_QUIET_DAYS", "90"))
+
+# --- Phase 1 / Part B scenario 3 (loan overdue catch-up): penalty = simple interest on the overdue EMI at this annual rate
+# for the days overdue (spec B6 scenario 3: "simple interest at 2% p.a. (penalty rate) on the overdue EMI amounts").
+LOAN_PENALTY_ANNUAL_RATE = _decimal("NOVAPAY_LOAN_PENALTY_ANNUAL_RATE", "0.02")
+
+# --- Phase 1 / Part B scenario 2 (cross-border remittance under LRS). The specification gives the Tier-2 limits and the TCS
+# rule; every number is an overridable policy default.
+INTERNATIONAL_TRANSFER_FEE = _decimal("NOVAPAY_INTERNATIONAL_TRANSFER_FEE", "50")          # INR per remittance (scenario: INR 50)
+LRS_ANNUAL_CAP_USD = _decimal("NOVAPAY_LRS_ANNUAL_CAP_USD", "250000")                      # RBI cap per financial year
+LRS_TIER_LIMITS_USD = {                                                                    # tier -> (per month, per financial year)
+    2: (_decimal("NOVAPAY_LRS_TIER2_MONTHLY_USD", "500"), _decimal("NOVAPAY_LRS_TIER2_ANNUAL_USD", "2500")),
+    3: (_decimal("NOVAPAY_LRS_TIER3_MONTHLY_USD", "10000"), _decimal("NOVAPAY_LRS_TIER3_ANNUAL_USD", "250000")),
+}
+LRS_MIN_TIER = 2
+TCS_LRS_THRESHOLD_INR = _decimal("NOVAPAY_TCS_LRS_THRESHOLD_INR", "700000")                # INR 7 lakh per financial year
+TCS_LRS_RATE = _decimal("NOVAPAY_TCS_LRS_RATE", "0.05")                                    # Section 206C(1G)
+
+# --- Phase 1 / Part B scenario 1 (merchant settlement): the platform fee and GST deducted from the SETTLEMENT amount
+# (separate from the customer-side fee charged at payment time).
+SETTLEMENT_FEE_RATE = _decimal("NOVAPAY_SETTLEMENT_FEE_RATE", "0.005")        # 0.5% of the gross payments settled
+SETTLEMENT_GST_RATE = _decimal("NOVAPAY_SETTLEMENT_GST_RATE", "0.18")         # GST on the fee

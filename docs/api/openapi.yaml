@@ -2,15 +2,14 @@ openapi: 3.0.3
 info:
   title: NovaPay Ledger API
   description: A double-entry financial ledger with an immutable audit trail.
-  version: 0.3.0
+  version: 0.4.0
 paths:
   /api/v1/health:
     get:
       tags:
       - Health
       summary: Health
-      description: 'Liveness + readiness detail: database connectivity and latency,
-        archive
+      description: 'Liveness + readiness detail: database connectivity and latency, archive
 
         partition status, last recorded trial-balance verification (spec A9).
 
@@ -29,8 +28,8 @@ paths:
       tags:
       - Health
       summary: Database Health
-      description: 'Internal monitoring probe: administrative/system actors only.
-        The public liveness probe is /health.'
+      description: 'Internal monitoring probe: administrative/system actors only. The public liveness
+        probe is /health.'
       operationId: database_health_api_v1_health_database_get
       parameters:
       - name: x-user-id
@@ -91,16 +90,21 @@ paths:
               title: Body
       responses:
         '201':
-          description: "Transaction posted. lifecycle_state is derived at read time (see JournalResponse)."
+          description: Transaction posted. lifecycle_state is derived at read time (see JournalResponse).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/JournalResponse'
         '200':
-          description: "Replay: the response of an earlier request with the same key and body. Normally the stored snapshot taken when the request first succeeded (lifecycle_state may no longer be current; use GET for the live state). Also returned, with the journal as it is now, when the original request had committed but the server died before storing its response (crash recovery): nothing is posted again and the response is a replay, not a new 201."
+          description: 'Replay: the response of an earlier request with the same key and body. Normally
+            the stored snapshot taken when the request first succeeded (lifecycle_state may no longer
+            be current; use GET for the live state). Also returned, with the journal as it is now, when
+            the original request had committed but the server died before storing its response (crash
+            recovery): nothing is posted again and the response is a replay, not a new 201.'
           headers:
             Idempotent-Replayed:
-              description: "Present and `true` when the stored response of an earlier identical request is returned."
+              description: Present and `true` when the stored response of an earlier identical request
+                is returned.
               schema:
                 type: string
                 enum:
@@ -110,47 +114,83 @@ paths:
               schema:
                 $ref: '#/components/schemas/JournalResponse'
         '400':
-          description: "Malformed request (BAD_REQUEST), for example a missing or invalid X-Idempotency-Key."
+          description: Malformed request (BAD_REQUEST), for example a missing or invalid X-Idempotency-Key.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
-          description: "Missing or invalid actor (AUTHENTICATION_ERROR)."
+          description: Missing or invalid actor (AUTHENTICATION_ERROR).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
-          description: "Not permitted (AUTHORISATION_ERROR)."
+          description: Not permitted (AUTHORISATION_ERROR).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: "Referenced entity not found (*_NOT_FOUND)."
+          description: Referenced entity not found (*_NOT_FOUND).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: "Idempotency conflict (IDEMPOTENCY_CONFLICT) or a transient conflict (CONFLICT, code TXN_4091, retryable)."
+          description: Idempotency conflict (IDEMPOTENCY_CONFLICT) or a transient conflict (CONFLICT,
+            code TXN_4091, retryable).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: "Validation error or business-rule refusal. The application returns its own error body here (ErrorResponse), not FastAPI's default HTTPValidationError."
+          description: Validation error or business-rule refusal. The application returns its own error
+            body here (ErrorResponse), not FastAPI's default HTTPValidationError.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: "Service unavailable (SERVICE_UNAVAILABLE); the Retry-After header is set."
+          description: Service unavailable (SERVICE_UNAVAILABLE); the Retry-After header is set.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'RATE_LIMITED (TXN_4290): too many requests; Retry-After header; back off with
+            exponential delay'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '202':
+          description: 'QUEUED: the payment gateway is down; the request was stored in the retry queue
+            and will be posted by the ops worker. Repeat the request with the same X-Idempotency-Key to
+            see its state.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - QUEUED
+                  queue_id:
+                    type: string
+                    format: uuid
+                  dependency:
+                    type: string
+                  attempts:
+                    type: integer
+                  max_attempts:
+                    type: integer
+                  next_attempt_at:
+                    type: string
+                    format: date-time
+                  message:
+                    type: string
   /api/v1/transactions/{journal_id}/reversal:
     post:
       tags:
@@ -194,16 +234,17 @@ paths:
               title: Body
       responses:
         '201':
-          description: "Reversal journal posted."
+          description: Reversal journal posted.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/JournalResponse'
         '200':
-          description: "Replay of an earlier identical request (stored snapshot)."
+          description: Replay of an earlier identical request (stored snapshot).
           headers:
             Idempotent-Replayed:
-              description: "Present and `true` when the stored response of an earlier identical request is returned."
+              description: Present and `true` when the stored response of an earlier identical request
+                is returned.
               schema:
                 type: string
                 enum:
@@ -213,43 +254,52 @@ paths:
               schema:
                 $ref: '#/components/schemas/JournalResponse'
         '400':
-          description: "Malformed request (BAD_REQUEST)."
+          description: Malformed request (BAD_REQUEST).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
-          description: "Missing or invalid actor (AUTHENTICATION_ERROR)."
+          description: Missing or invalid actor (AUTHENTICATION_ERROR).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
-          description: "Not permitted (AUTHORISATION_ERROR)."
+          description: Not permitted (AUTHORISATION_ERROR).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: "Referenced entity not found (*_NOT_FOUND)."
+          description: Referenced entity not found (*_NOT_FOUND).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: "Idempotency conflict (IDEMPOTENCY_CONFLICT) or a transient conflict (CONFLICT, code TXN_4091, retryable)."
+          description: Idempotency conflict (IDEMPOTENCY_CONFLICT) or a transient conflict (CONFLICT,
+            code TXN_4091, retryable).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: "Validation error or business-rule refusal. The application returns its own error body here (ErrorResponse), not FastAPI's default HTTPValidationError."
+          description: Validation error or business-rule refusal. The application returns its own error
+            body here (ErrorResponse), not FastAPI's default HTTPValidationError.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: "Service unavailable (SERVICE_UNAVAILABLE); the Retry-After header is set."
+          description: Service unavailable (SERVICE_UNAVAILABLE); the Retry-After header is set.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 'RATE_LIMITED (TXN_4290): too many requests; Retry-After header; back off with
+            exponential delay'
           content:
             application/json:
               schema:
@@ -259,8 +309,8 @@ paths:
       tags:
       - Transactions
       summary: Get Transaction
-      description: 'Participant (poster or owner of a customer account on the journal)
-        or administrative actor.
+      description: 'Participant (poster or owner of a customer account on the journal) or administrative
+        actor.
 
         Everyone else gets the same 404 as for a journal that does not exist.'
       operationId: get_transaction_api_v1_transactions__journal_id__get
@@ -280,19 +330,20 @@ paths:
           nullable: true
       responses:
         '200':
-          description: "The journal with its entries. lifecycle_state is live: REVERSED once a POSTED reversal journal references it."
+          description: 'The journal with its entries. lifecycle_state is live: REVERSED once a POSTED
+            reversal journal references it.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/JournalResponse'
         '401':
-          description: "Missing or invalid actor."
+          description: Missing or invalid actor.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: "No such journal, or the actor is not a participant (deliberately indistinguishable)."
+          description: No such journal, or the actor is not a participant (deliberately indistinguishable).
           content:
             application/json:
               schema:
@@ -302,8 +353,8 @@ paths:
       tags:
       - Transactions
       summary: List Transaction Types
-      description: Registry + payload schemas. Not sensitive, but requires an authenticated
-        actor (no anonymous API mapping).
+      description: Registry + payload schemas. Not sensitive, but requires an authenticated actor (no
+        anonymous API mapping).
       operationId: list_transaction_types_api_v1_transaction_types_get
       parameters:
       - name: x-user-id
@@ -523,21 +574,20 @@ paths:
       tags:
       - Reports
       summary: Trial Balance
-      description: 'Trial balance by Chart-of-Accounts code and currency (institution-wide:
-        admin only).'
+      description: 'Trial balance by Chart-of-Accounts code and currency (institution-wide: admin only).'
       operationId: trial_balance_api_v1_trial_balance_get
       parameters:
       - name: as_of_date
         in: query
         required: false
         schema:
-          description: ISO date (end of that UTC day) or datetime. Omit for the current
-            state (read from balance snapshots).
+          description: ISO date (end of that UTC day) or datetime. Omit for the current state (read from
+            balance snapshots).
           title: As Of Date
           type: string
           nullable: true
-        description: ISO date (end of that UTC day) or datetime. Omit for the current
-          state (read from balance snapshots).
+        description: ISO date (end of that UTC day) or datetime. Omit for the current state (read from
+          balance snapshots).
       - name: x-user-id
         in: header
         required: false
@@ -562,8 +612,7 @@ paths:
       tags:
       - Reports
       summary: Trial Balance Reconciliation
-      description: 'Verify the snapshot cache against the ledger and that debits =
-        credits.
+      description: 'Verify the snapshot cache against the ledger and that debits = credits.
 
         READ-ONLY (admin only): nothing is written. To record the outcome use
 
@@ -594,8 +643,8 @@ paths:
       tags:
       - Reports
       summary: Record Reconciliation Run
-      description: Run the reconciliation AND record the outcome in system_checks
-        (read by GET /health). Admin only.
+      description: Run the reconciliation AND record the outcome in system_checks (read by GET /health).
+        Admin only.
       operationId: record_reconciliation_run_api_v1_trial_balance_reconciliation_runs_post
       parameters:
       - name: x-user-id
@@ -622,8 +671,7 @@ paths:
       tags:
       - Reports
       summary: Income Statement
-      description: Profit and loss from REVENUE and EXPENSE accounts, per currency
-        (admin).
+      description: Profit and loss from REVENUE and EXPENSE accounts, per currency (admin).
       operationId: income_statement_api_v1_reports_income_statement_get
       parameters:
       - name: start_date
@@ -966,8 +1014,7 @@ paths:
       tags:
       - FX
       summary: Current Rate
-      description: 'Market rate data (no customer information): any authenticated
-        actor.'
+      description: 'Market rate data (no customer information): any authenticated actor.'
       operationId: current_rate_api_v1_fx_rates_current_get
       parameters:
       - name: base
@@ -1008,8 +1055,7 @@ paths:
       tags:
       - FX
       summary: Get Rate
-      description: 'Market rate data (no customer information): any authenticated
-        actor.'
+      description: 'Market rate data (no customer information): any authenticated actor.'
       operationId: get_rate_api_v1_fx_rates__snapshot_id__get
       parameters:
       - name: snapshot_id
@@ -1043,8 +1089,7 @@ paths:
       tags:
       - FX
       summary: Get Conversion
-      description: 'FX audit record for a conversion journal: participant or administrative
-        actor
+      description: 'FX audit record for a conversion journal: participant or administrative actor
 
         (same policy and the same 404 as GET /transactions/{id}).'
       operationId: get_conversion_api_v1_fx_conversions__journal_id__get
@@ -1080,8 +1125,8 @@ paths:
       tags:
       - FX
       summary: Currency Exposure
-      description: 'Balances per currency with INR-equivalent at current valid rates
-        (institution-wide: admin only).'
+      description: 'Balances per currency with INR-equivalent at current valid rates (institution-wide:
+        admin only).'
       operationId: currency_exposure_api_v1_reports_currency_exposure_get
       parameters:
       - name: x-user-id
@@ -1108,8 +1153,7 @@ paths:
       tags:
       - Audit
       summary: Verify
-      description: 'Verify the hash chain (whole ledger, or a date-bounded slice anchored
-        to
+      description: 'Verify the hash chain (whole ledger, or a date-bounded slice anchored to
 
         the preceding entry''s hash).
 
@@ -1123,13 +1167,13 @@ paths:
         in: query
         required: false
         schema:
-          description: ISO date/datetime; only entries recorded (created_at) on/after
-            it define the verified chain span.
+          description: ISO date/datetime; only entries recorded (created_at) on/after it define the verified
+            chain span.
           title: Start Date
           type: string
           nullable: true
-        description: ISO date/datetime; only entries recorded (created_at) on/after
-          it define the verified chain span.
+        description: ISO date/datetime; only entries recorded (created_at) on/after it define the verified
+          chain span.
       - name: end_date
         in: query
         required: false
@@ -1206,11 +1250,1153 @@ paths:
           content:
             application/json:
               schema: {}
+  /api/v1/transactions/{journal_id}/lifecycle:
+    get:
+      tags:
+      - Transactions
+      summary: Transaction Lifecycle
+      description: 'Persisted lifecycle history of a transaction (spec A4.1): INITIATED -> PROCESSING
+        -> POSTED | FAILED, and
+
+        POSTED -> REVERSAL_PENDING -> REVERSED. Same visibility rules as GET /transactions/{id}.'
+      operationId: transaction_lifecycle_api_v1_transactions__journal_id__lifecycle_get
+      parameters:
+      - name: journal_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Journal Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/reversal-summary:
+    get:
+      tags:
+      - Reports
+      summary: Reversal Summary
+      description: All reversals in a period with reasons, plus gross vs net transaction volume per currency
+        (spec A6.3).
+      operationId: reversal_summary_api_v1_reports_reversal_summary_get
+      parameters:
+      - name: start_date
+        in: query
+        required: false
+        schema:
+          type: string
+          title: Start Date
+          nullable: true
+      - name: end_date
+        in: query
+        required: false
+        schema:
+          type: string
+          title: End Date
+          nullable: true
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/reports/reconciliation/external:
+    post:
+      tags:
+      - Reports
+      summary: External Reconciliation Report
+      description: 'Reconcile an external statement (bank / payment-gateway settlement) with the ledger
+        (spec A6.3).
+
+        Body: {"source": "BANK_STATEMENT"|"GATEWAY_SETTLEMENT", "items": [{"reference", "amount", "currency",
+        "direction":
+
+        "IN"|"OUT", "value_date"?}], "start_date"?, "end_date"?, "closing_balance"?, "record"?}. Read-only
+        apart from the
+
+        optional system_checks record; never posts a correction.'
+      operationId: external_reconciliation_report_api_v1_reports_reconciliation_external_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/mode:
+    get:
+      tags:
+      - Operations
+      summary: Get Mode
+      operationId: get_mode_api_v1_admin_mode_get
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    put:
+      tags:
+      - Operations
+      summary: Put Mode
+      description: 'Switch between NORMAL and READ_ONLY. In READ_ONLY every state-changing call returns
+        503 + Retry-After while
+
+        balance queries, statements and reports keep working.'
+      operationId: put_mode_api_v1_admin_mode_put
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/metrics:
+    get:
+      tags:
+      - Operations
+      summary: Get Metrics
+      description: 'Operational metrics (spec A10.3): latency p50/p95/p99 and success/failure by transaction
+        type (this worker''s view), the
+
+        trial-balance discrepancy count and hash-chain verification status from the latest recorded checks.'
+      operationId: get_metrics_api_v1_admin_metrics_get
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/dependencies:
+    get:
+      tags:
+      - Operations
+      summary: Dependencies
+      description: Circuit-breaker state of every external dependency.
+      operationId: dependencies_api_v1_admin_dependencies_get
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/alerts:
+    get:
+      tags:
+      - Operations
+      summary: Alerts
+      operationId: alerts_api_v1_admin_alerts_get
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          title: Status
+          nullable: true
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/alerts/{alert_id}/acknowledge:
+    post:
+      tags:
+      - Operations
+      summary: Acknowledge
+      operationId: acknowledge_api_v1_admin_alerts__alert_id__acknowledge_post
+      parameters:
+      - name: alert_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Alert Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              default: {}
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/queues:
+    get:
+      tags:
+      - Operations
+      summary: Queues
+      operationId: queues_api_v1_admin_queues_get
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          title: Status
+          nullable: true
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/queues/run:
+    post:
+      tags:
+      - Operations
+      summary: Run Queue
+      operationId: run_queue_api_v1_admin_queues_run_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/dead-letters:
+    get:
+      tags:
+      - Operations
+      summary: Dead Letters
+      operationId: dead_letters_api_v1_admin_dead_letters_get
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          default: DEAD
+          title: Status
+          nullable: true
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/dead-letters/{dlq_id}/resolve:
+    post:
+      tags:
+      - Operations
+      summary: Resolve Dead Letter
+      operationId: resolve_dead_letter_api_v1_admin_dead_letters__dlq_id__resolve_post
+      parameters:
+      - name: dlq_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Dlq Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/quarantine:
+    get:
+      tags:
+      - Operations
+      summary: Quarantine
+      operationId: quarantine_api_v1_admin_quarantine_get
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          default: QUARANTINED
+          title: Status
+          nullable: true
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/quarantine/scan:
+    post:
+      tags:
+      - Operations
+      summary: Quarantine Scan
+      description: Verify the chain and quarantine failing entries; always 200 (the body says what was
+        found).
+      operationId: quarantine_scan_api_v1_admin_quarantine_scan_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/admin/quarantine/{chain_position}/release:
+    post:
+      tags:
+      - Operations
+      summary: Quarantine Release
+      operationId: quarantine_release_api_v1_admin_quarantine__chain_position__release_post
+      parameters:
+      - name: chain_position
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Chain Position
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/loans/{loan_id}:
+    get:
+      tags:
+      - Loans
+      summary: Get Loan
+      description: 'Loan account view derived from the ledger (spec B6 scenario 3): outstanding balance,
+        EMI in force, remaining tenure,
+
+        next EMI date, overdue installments. Borrower or administrative actor; everyone else gets the
+        same 404 as for a missing loan.'
+      operationId: get_loan_api_v1_loans__loan_id__get
+      parameters:
+      - name: loan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Loan Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/account-closures:
+    post:
+      tags:
+      - Account closure
+      summary: Start Closure
+      description: 'Start closing a customer: all their wallets become CLOSING. Body: {"bank_reference",
+        "final_statement_acknowledged": true,
+
+        "owner_reference"? (administrative actors only; customers close themselves)}.'
+      operationId: start_closure_api_v1_account_closures_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/account-closures/{closure_id}/advance:
+    post:
+      tags:
+      - Account closure
+      summary: Advance
+      description: Run every closure step that can run now (waits while a merchant refund is pending).
+        Idempotent and resumable.
+      operationId: advance_api_v1_account_closures__closure_id__advance_post
+      parameters:
+      - name: closure_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Closure Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/account-closures/{closure_id}:
+    get:
+      tags:
+      - Account closure
+      summary: Get Closure
+      operationId: get_closure_api_v1_account_closures__closure_id__get
+      parameters:
+      - name: closure_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Closure Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/account-closures/{closure_id}/statement:
+    get:
+      tags:
+      - Account closure
+      summary: Closure Statement
+      description: The final statement covering the entire lifetime of every wallet (regenerated from
+        the immutable ledger).
+      operationId: closure_statement_api_v1_account_closures__closure_id__statement_get
+      parameters:
+      - name: closure_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Closure Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/account-closures/{closure_id}/cancel:
+    post:
+      tags:
+      - Account closure
+      summary: Cancel
+      operationId: cancel_api_v1_account_closures__closure_id__cancel_post
+      parameters:
+      - name: closure_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Closure Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/pending-refunds:
+    post:
+      tags:
+      - Account closure
+      summary: Create Pending Refund
+      description: Record a merchant refund that has been initiated but has not settled (administrative
+        actors only).
+      operationId: create_pending_refund_api_v1_pending_refunds_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/pending-refunds/{refund_id}:
+    get:
+      tags:
+      - Account closure
+      summary: Get Pending Refund
+      operationId: get_pending_refund_api_v1_pending_refunds__refund_id__get
+      parameters:
+      - name: refund_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Refund Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/pending-refunds/{refund_id}/settle:
+    post:
+      tags:
+      - Account closure
+      summary: Settle Pending Refund
+      operationId: settle_pending_refund_api_v1_pending_refunds__refund_id__settle_post
+      parameters:
+      - name: refund_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Refund Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/pending-refunds/{refund_id}/cancel:
+    post:
+      tags:
+      - Account closure
+      summary: Cancel Pending Refund
+      operationId: cancel_pending_refund_api_v1_pending_refunds__refund_id__cancel_post
+      parameters:
+      - name: refund_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Refund Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              default: {}
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/customers/{owner_reference}/profile:
+    put:
+      tags:
+      - Customers and remittances
+      summary: Put Profile
+      description: Set a customer's KYC status/tier (administrative actors only). Tier >= 2 is required
+        for international transfers.
+      operationId: put_profile_api_v1_customers__owner_reference__profile_put
+      parameters:
+      - name: owner_reference
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Owner Reference
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              title: Body
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - Customers and remittances
+      summary: Get Profile
+      operationId: get_profile_api_v1_customers__owner_reference__profile_get
+      parameters:
+      - name: owner_reference
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Owner Reference
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/customers/{owner_reference}/lrs:
+    get:
+      tags:
+      - Customers and remittances
+      summary: Lrs Utilisation
+      description: LRS utilisation counter for the current financial year and month, remaining quota under
+        the customer's KYC tier, and TCS paid.
+      operationId: lrs_utilisation_api_v1_customers__owner_reference__lrs_get
+      parameters:
+      - name: owner_reference
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Owner Reference
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/remittances/{journal_id}/receipt:
+    get:
+      tags:
+      - Customers and remittances
+      summary: Remittance Receipt
+      description: The FEMA-compliant remittance receipt of an international transfer (participant or
+        administrative actor).
+      operationId: remittance_receipt_api_v1_remittances__journal_id__receipt_get
+      parameters:
+      - name: journal_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Journal Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/settlements/runs:
+    post:
+      tags:
+      - Settlement
+      summary: Run
+      description: 'Run the end-of-day merchant settlement for `run_date` (default today UTC). Idempotent
+        per date: a completed run is
+
+        returned unchanged. Body: {"run_date"?: "YYYY-MM-DD"}.'
+      operationId: run_api_v1_settlements_runs_post
+      parameters:
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              default: {}
+              title: Body
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/settlements/runs/{run_id}:
+    get:
+      tags:
+      - Settlement
+      summary: Get Run
+      description: 'The Settlement Report of a run: merchant, gross, fee deducted, GST, net settlement,
+        settlement reference.'
+      operationId: get_run_api_v1_settlements_runs__run_id__get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Run Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/settlements/runs/{run_id}/report.csv:
+    get:
+      tags:
+      - Settlement
+      summary: Get Csv
+      operationId: get_csv_api_v1_settlements_runs__run_id__report_csv_get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Run Id
+      - name: x-user-id
+        in: header
+        required: false
+        schema:
+          type: string
+          title: X-User-Id
+          nullable: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     ErrorResponse:
       type: object
-      description: "Structured error body used by every handled error (spec A10)."
+      description: Structured error body used by every handled error (spec A10).
       required:
       - error
       properties:
@@ -1263,7 +2449,7 @@ components:
           - CREDIT
         amount:
           type: string
-          description: "Decimal with exactly four places, for example 1000.0000."
+          description: Decimal with exactly four places, for example 1000.0000.
           example: '1000.0000'
         currency:
           type: string
@@ -1290,14 +2476,16 @@ components:
           type: string
         status:
           type: string
-          description: "Stored journal status. A POSTED journal stays POSTED; it is never rewritten to REVERSED."
+          description: Stored journal status. A POSTED journal stays POSTED; it is never rewritten to
+            REVERSED.
           enum:
           - DRAFT
           - POSTED
           - REVERSED
         lifecycle_state:
           type: string
-          description: "Derived at read time. REVERSED when a POSTED REVERSAL journal references this journal, otherwise equal to status. Added in P1 Step 2 Stage 3 (ADR-008)."
+          description: Derived at read time. REVERSED when a POSTED REVERSAL journal references this journal,
+            otherwise equal to status. Added in P1 Step 2 Stage 3 (ADR-008).
           enum:
           - DRAFT
           - POSTED

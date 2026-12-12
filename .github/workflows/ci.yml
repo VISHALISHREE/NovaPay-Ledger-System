@@ -1,0 +1,90 @@
+# NovaPay Ledger System CI (spec Part B4: "clean code; meaningful commit history; CI/CD pipeline").
+# Runs on every push and pull request: lint, clean-database migration build (twice: must be idempotent), the full test suite against a
+# real PostgreSQL 16 with a coverage gate (>= 80 %), commit-message convention check, and a Docker image build.
+# NOTE: this repository has no remote yet; the workflow is written and its steps are the same commands the project runs locally
+# (docs/release/ci.md) but it has not been executed by GitHub Actions.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  POSTGRES_USER: novapay
+  POSTGRES_PASSWORD: ci-only-password-not-a-secret
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install ruff==0.6.9
+      - run: ruff check backend scripts --select E9,F63,F7,F82,F401,F811
+
+  commit-convention:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: "Conventional Commits: type(scope): subject"
+        run: |
+          bad=0
+          for sha in $(git rev-list ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}); do
+            msg=$(git log -1 --format=%s "$sha")
+            if ! echo "$msg" | grep -Eq '^(feat|fix|docs|refactor|test|chore|perf|build|ci)(\([a-z0-9._-]+\))?!?: .+'; then
+              echo "Not a Conventional Commit: $sha $msg"; bad=1
+            fi
+          done
+          exit $bad
+
+  test:
+    runs-on: ubuntu-latest
+    needs: lint
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ${{ env.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
+          POSTGRES_DB: novapay_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U novapay -d novapay_test" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://novapay:ci-only-password-not-a-secret@localhost:5432/novapay_test
+      TZ: UTC
+      PYTHONPATH: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - run: pip install -r backend/requirements.txt -r backend/requirements-parquet.txt pytest-cov
+      - name: Migrate a clean database, then again (idempotent), then seed
+        run: |
+          python scripts/migrate.py up --seed
+          python scripts/migrate.py up
+          python scripts/migrate.py status
+      - name: Tests with coverage gate
+        working-directory: backend
+        run: python -m pytest tests -q --cov=app --cov-report=term-missing --cov-fail-under=80
+      - name: Verify the hash chain written by the tests
+        run: python scripts/verify_hashes.py
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t novapay-ledger-api backend

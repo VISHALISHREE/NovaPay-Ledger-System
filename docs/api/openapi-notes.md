@@ -21,3 +21,7 @@ and a one-off check against real POST, replay, GET, reversal and error responses
 (the check script was not committed because PyYAML is not a project dependency). The schemas do not describe other endpoints, which still use `schema: {}`. If the
 code adds a response field, this file must be edited by hand.
 
+
+## Phase 1 update (2026-12-12)
+
+`openapi.yaml` now documents 58 paths (31 added in Phase 1). The new paths were taken from the running application's own schema (`app.openapi()`), converted to OpenAPI 3.0 with the same mechanical rules as before (`anyOf [X, null]` -> `nullable`, numeric `exclusiveMinimum` -> boolean form), and merged into the existing hand-maintained file; the existing hand-written response schemas are untouched. The transaction endpoints gained the **202** (`QUEUED`), **429** and **503** responses. The merged file was validated as OpenAPI 3.0.3 with `@apidevtools/swagger-parser` (0 errors). Most new endpoints take a free-form JSON body (`schema: {}`), so their request shapes are described in `docs/part-b-scenarios.md` and `docs/api/endpoint-inventory.md`, not in the schema.

@@ -238,12 +238,12 @@ validate non-empty and length) and use that value everywhere. Tests will assert 
 idempotency key and transaction/request logs agree. Scheduled in the stages that touch authentication; recorded here so it is not lost.
 
 ## Deviations recorded (unchanged by this ADR unless noted)
-* **Native partitioning of the live `ledger_entries`: documented deviation, not implemented.** No spike, scratch table or
+* **[Superseded by Phase 1, see the update at the end of this ADR and ADR-009] Native partitioning of the live `ledger_entries`: documented deviation, not implemented.** No spike, scratch table or
   migration. Reasons are in ADR-003. The architecture analysis (unique-key rule, hash chain independent of physical placement,
   table rewrite needed, trigger bypass forbidden) is recorded in the P1 Step 2 report; the decision is to leave it for
   company approval.
-* **UUID v7: documented deviation.** Identifiers stay UUID v4 (`gen_random_uuid()`), account ids stay BIGINT. Historical ids are not rewritten.
-* **REVERSAL_PENDING: not applicable** (Decision 1).
+* **[Superseded by Phase 1: migration 027 gives new rows UUID v7] UUID v7: documented deviation.** Identifiers stay UUID v4 (`gen_random_uuid()`), account ids stay BIGINT. Historical ids are not rewritten.
+* **[Superseded by Phase 1: all seven states are persisted by migration 029] REVERSAL_PENDING: not applicable** (Decision 1).
 * **Parquet:** implemented (Stage 8) as an optional `--format parquet` on `archive_partition.py export-cold`, using the optional `pyarrow`
   dependency (`backend/requirements-parquet.txt`, imported lazily; the application never requires it). CSV remains the default.
   Object storage (S3/Athena) is still not provided: files are written to a local directory for the operator to copy off-site.
@@ -252,3 +252,5 @@ idempotency key and transaction/request logs agree. Scheduled in the stages that
 * Lifecycle vocabulary of the PDF becomes visible through additive read-only surfaces, without touching ledger rows.
 * Two states (INITIATED, REVERSAL_PENDING) have no persisted representation and are documented as such.
 * Journal `REVERSED` remains a permitted but unused value; this is intentional and must not be changed to a write path.
+
+> **Update (Phase 1):** Decision 1's statement that INITIATED and REVERSAL_PENDING are *not persisted* is **superseded**: migration 029 adds `transaction_lifecycle_events` (append-only, with a CHECK that allows exactly the transitions of spec A4.1) recorded for every request and for reversals, plus the `reversals` table of A5.3. The derived entry-level status view (Decision 2) is unchanged. See ADR-010.

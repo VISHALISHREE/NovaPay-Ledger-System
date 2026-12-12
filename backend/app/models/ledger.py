@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
+from app.utils.uuid7 import uuid7
 
 
 class JournalTransaction(Base):
@@ -28,8 +29,8 @@ class JournalTransaction(Base):
     journal_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
-        default=uuid.uuid4,
-        server_default=text("gen_random_uuid()"),
+        default=uuid7,
+        server_default=text("uuid_generate_v7()"),
     )
 
     transaction_type: Mapped[str] = mapped_column(
@@ -92,8 +93,8 @@ class LedgerEntry(Base):
     entry_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
-        default=uuid.uuid4,
-        server_default=text("gen_random_uuid()"),
+        default=uuid7,
+        server_default=text("uuid_generate_v7()"),
     )
 
     journal_id: Mapped[uuid.UUID] = mapped_column(

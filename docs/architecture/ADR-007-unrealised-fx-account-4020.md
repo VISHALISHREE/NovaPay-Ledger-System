@@ -33,3 +33,5 @@ so the same movement is never counted twice.
 ## Rollback
 Account rows are additive (migration 007). Removal is only possible while no
 `financial_accounts`/ledger rows reference the catalog entry.
+
+> **Update (Phase 1):** the *realised* result is now booked automatically: every foreign->INR conversion triggers a follow-on `FX_REALISED_PL` journal (weighted-average cost, `services/fx_realised.py`), and the nightly revaluation can be POSTED by the scheduler job `fx_revaluation_posting` (LIVE mode). Unrealised amounts already booked are not reversed per conversion; the next revaluation re-targets the position.

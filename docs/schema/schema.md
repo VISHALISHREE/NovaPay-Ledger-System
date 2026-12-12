@@ -1,6 +1,6 @@
 # Database schema (as built)
 
-Generated from the live schema of `novapay_test` after all 21 migration files were applied
+Generated from the live schema of `novapay_test` after migrations 001–026 and 001a (27 files) were applied. **Migrations 027–034 (Phase 1) add tables and a partitioned `ledger_entries` that this diagram does not show yet**: see `docs/migrations.md` and ADR-009/010 (the diagram is regenerated with the final documentation pass)
 (`information_schema.columns` and `pg_constraint`; the 36 monthly archive partitions
 `ledger_entries_archive_YYYY_MM` for 2025-01..2027-12 are omitted from the diagram because they
 share the columns of `ledger_entries_archive`). No hand-drawn content: if a column is missing here, it is

@@ -222,6 +222,13 @@ def verify_existing_transaction(
 # TRANSACTION POSTING
 # ============================================================
 
+# While an account is CLOSING (closure in progress, Part B scenario 4) only these transaction types may post to it:
+# conversion of foreign balances, redemption of points, settlement of a pending refund, and the closure sweep itself.
+CLOSING_PERMITTED_TYPES = frozenset({
+    "FX_CONVERSION", "REWARD_POINTS_REDEMPTION", "ACCOUNT_CLOSURE_SWEEP", "REFUND_PARTIAL", "REFUND_FULL",
+})
+
+
 def post_transaction(
     db,
     transaction_type,
@@ -335,7 +342,8 @@ def post_transaction(
 
             account = accounts[account_id]
 
-            if account.status != "ACTIVE":
+            if account.status != "ACTIVE" and not (
+                    account.status == "CLOSING" and transaction_type in CLOSING_PERMITTED_TYPES):
                 raise AccountValidationError(
                     f"Account {account_id} is not active."
                 )

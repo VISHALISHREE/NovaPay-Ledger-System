@@ -16,6 +16,7 @@ from decimal import Decimal
 from pydantic import Field
 from sqlalchemy import text
 
+from app import integrations
 from app.errors import ApiError, business_rule, retryable_conflict
 from app.services.transactions.base import (
     BasePayload, BuiltTransaction, Currency, TransactionHandler, register,
@@ -37,24 +38,34 @@ class ClosurePayload(BasePayload):
 
 
 def _outstanding_loan(db, wallet_id):
+    """The journal id of the wallet's loan that still has principal outstanding, or None.
+
+    Written to stay fast on the PARTITIONED ledger (migration 030): the loan's receivable account (1020) is filtered by account_id first
+    (index), the candidates are materialised, and only then is the repaid principal summed per candidate. The earlier form joined
+    journals to every ledger partition and evaluated a correlated sub-select per row (seconds on a 17,000-entry ledger)."""
+    currency = db.execute(text("SELECT trim(currency) FROM financial_accounts WHERE id = :w"), {"w": wallet_id}).scalar()
+    if currency is None:
+        return None
+    receivable = system_account_id(db, "1020", currency)
     row = db.execute(text("""
-        SELECT l.journal_id FROM ledger_entries l
-        JOIN journal_transactions j ON j.journal_id = l.journal_id
-        WHERE j.transaction_type='LOAN_DISBURSEMENT' AND j.status='POSTED'
-          AND l.metadata->>'component' = 'LOAN_PRINCIPAL'
-          AND l.metadata->>'customer_account_id' = :w
-          AND NOT EXISTS (SELECT 1 FROM journal_transactions r
-               WHERE r.transaction_type='REVERSAL' AND r.status='POSTED'
-               AND r.reference_id = l.journal_id)
-          AND l.amount > COALESCE((SELECT SUM(c.amount) FROM ledger_entries c
+        WITH cand AS MATERIALIZED (
+            SELECT l.journal_id, l.amount FROM ledger_entries l
+            JOIN journal_transactions j ON j.journal_id = l.journal_id
+            WHERE l.account_id = :acct AND l.entry_type = 'DEBIT'
+              AND l.metadata->>'customer_account_id' = :w AND l.metadata->>'component' = 'LOAN_PRINCIPAL'
+              AND j.transaction_type = 'LOAN_DISBURSEMENT' AND j.status = 'POSTED'
+              AND NOT EXISTS (SELECT 1 FROM journal_transactions r
+                   WHERE r.transaction_type = 'REVERSAL' AND r.status = 'POSTED' AND r.reference_id = l.journal_id))
+        SELECT cand.journal_id FROM cand
+        WHERE cand.amount > COALESCE((SELECT SUM(c.amount) FROM ledger_entries c
                JOIN journal_transactions cj ON cj.journal_id = c.journal_id
-               WHERE c.entry_type='CREDIT' AND c.reference_id = l.journal_id
-                 AND c.metadata->>'component'='PRINCIPAL'
-                 AND cj.transaction_type='LOAN_EMI_PAYMENT' AND cj.status='POSTED'
+               WHERE c.account_id = :acct AND c.entry_type = 'CREDIT' AND c.reference_id = cand.journal_id
+                 AND c.metadata->>'component' = 'PRINCIPAL'
+                 AND cj.transaction_type = 'LOAN_EMI_PAYMENT' AND cj.status = 'POSTED'
                  AND NOT EXISTS (SELECT 1 FROM journal_transactions rr
-                      WHERE rr.transaction_type='REVERSAL' AND rr.status='POSTED'
+                      WHERE rr.transaction_type = 'REVERSAL' AND rr.status = 'POSTED'
                       AND rr.reference_id = cj.journal_id)), 0)
-    """), {"w": str(wallet_id)}).first()
+    """), {"w": str(wallet_id), "acct": receivable}).first()
     return row[0] if row else None
 
 
@@ -76,7 +87,7 @@ class AccountClosureHandler(TransactionHandler):
                                 "The final statement must be acknowledged.")
         wallet = load_wallet(db, p.account_id)
         require_owner(actor, wallet)
-        require_active(wallet)
+        require_active(wallet, allow_closing=True)
         require_currency(wallet, p.currency)
 
         self._preconditions(db, wallet, p.currency)
@@ -118,7 +129,9 @@ class AccountClosureHandler(TransactionHandler):
             raise retryable_conflict("Balance changed during processing; retry.")
 
     def finalize(self, db, p, built, journal_id):
-        db.execute(text("UPDATE financial_accounts SET status='CLOSED' "
+        integrations.initiate_bank_transfer(
+            str(journal_id), Decimal(built.context["balance"]), p.currency, p.beneficiary_reference)
+        db.execute(text("UPDATE financial_accounts SET status='CLOSED', closed_at = now() "
                         "WHERE id = :a"), {"a": p.account_id})
 
 

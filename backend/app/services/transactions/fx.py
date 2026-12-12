@@ -51,8 +51,8 @@ class FXConversionHandler(TransactionHandler):
         src = load_wallet(db, p.source_account_id, "Source account")
         tgt = load_wallet(db, p.target_account_id, "Target account")
         require_owner(actor, src)
-        require_active(src, "Source account")
-        require_active(tgt, "Target account")
+        require_active(src, "Source account", allow_closing=True)     # closure converts foreign balances (scenario 4)
+        require_active(tgt, "Target account", allow_closing=True)
 
         s, t = src.currency.strip(), tgt.currency.strip()
         if s == t:
@@ -63,11 +63,13 @@ class FXConversionHandler(TransactionHandler):
                 "UNSUPPORTED_PAIR", "TXN_4062",
                 f"{s}/{t} is not quoted; convert via {config.BASE_CURRENCY}.")
 
-        snap, rate, direction = fx_service.resolve_rate(
-            db, s, t, p.rate_snapshot_id)
+        res = fx_service.resolve_rate_ex(db, s, t, p.rate_snapshot_id, allow_fallback=True)
+        snap, rate, direction = res["snapshot"], res["rate"], res["direction"]
+        markup_rate = config.FX_MARKUP_RATE + res["extra_spread"]      # wider spread while on a cached rate
+        fb = ({"rate_fallback": "true", "rate_warning": res["warning"]} if res["fallback"] else {})
 
         gross = quantize(p.amount * rate)
-        markup = quantize(gross * config.FX_MARKUP_RATE)
+        markup = quantize(gross * markup_rate)
         net = gross - markup
         if net <= 0:
             raise business_rule("VALIDATION_ERROR", "TXN_4220",
@@ -84,7 +86,7 @@ class FXConversionHandler(TransactionHandler):
         ty = self.transaction_type
         m = {"rate_snapshot_id": str(snap["snapshot_id"]),
              "applied_rate": str(rate), "direction": direction,
-             "purpose_code": p.purpose_code}
+             "purpose_code": p.purpose_code, **fb}
         a = p.amount
         entries = [
             line(src.id, "CREDIT", a, s, "FX: source amount debited", ty, component="FX_SOURCE", **m),
@@ -99,13 +101,13 @@ class FXConversionHandler(TransactionHandler):
         if markup > 0:
             entries.append(line(system_account_id(db, "4003", t), "CREDIT",
                                 markup, t, "FX conversion revenue", ty,
-                                component="FX_MARKUP", markup_rate=str(config.FX_MARKUP_RATE)))
+                                component="FX_MARKUP", markup_rate=str(markup_rate)))
 
         return BuiltTransaction(
             entries, f"FX {a} {s} to {net} {t} at {rate}",
             context={"snapshot_id": snap["snapshot_id"], "rate": rate,
                      "gross": gross, "markup": markup, "net": net,
-                     "source_currency": s, "target_currency": t})
+                     "source_currency": s, "target_currency": t, "markup_rate": markup_rate})
 
     def finalize(self, db, p, built, journal_id):
         c = built.context
@@ -122,7 +124,7 @@ class FXConversionHandler(TransactionHandler):
                "sa": p.source_account_id, "ta": p.target_account_id,
                "sc": c["source_currency"], "tc": c["target_currency"],
                "amt": p.amount, "g": c["gross"], "m": c["markup"],
-               "n": c["net"], "r": c["rate"], "mr": config.FX_MARKUP_RATE,
+               "n": c["net"], "r": c["rate"], "mr": c["markup_rate"],
                "pc": p.purpose_code})
 
 
@@ -183,3 +185,51 @@ class FXRevaluationHandler(TransactionHandler):
 
 register(FXConversionHandler())
 register(FXRevaluationHandler())
+
+
+# ----------------------------------------------------------------- type 26: realised FX gain/loss (follow-on journal)
+
+class RealisedPayload(BasePayload):
+    conversion_journal_id: UUID
+
+
+class FXRealisedHandler(TransactionHandler):
+    """Supporting type 26: realised gain/loss when a foreign position is reduced (spec A3.3). See services/fx_realised.py."""
+
+    transaction_type = "FX_REALISED_PL"
+    type_number = 26
+    title = "FX Realised Gain/Loss (supporting)"
+    payload_model = RealisedPayload
+
+    def build(self, db, p, actor):
+        from app.services import fx_realised
+        require_privileged(actor, "Realised FX result")
+        res = fx_realised.plan(db, p.conversion_journal_id)
+        if res is None:
+            raise business_rule("NOTHING_TO_REALISE", "TXN_4065", "The conversion has no realised gain or loss.")
+        amount = quantize(res["result"])
+        cur, t = config.BASE_CURRENCY, self.transaction_type
+        meta = {"conversion_journal_id": str(p.conversion_journal_id), "foreign_currency": res["currency"],
+                "units_out": str(res["units_out"]), "average_cost_inr": str(quantize(res["avg_cost"])),
+                "cost_removed_inr": str(res["cost_removed"]), "proceeds_inr": str(res["proceeds"])}
+        pos = system_account_id(db, "1050", cur)
+        if amount > 0:       # paid out more INR than the INR taken in for these units: a realised LOSS
+            entries = [line(system_account_id(db, "5010", cur), "DEBIT", amount, cur, "Realised FX loss", t, **meta),
+                       line(pos, "CREDIT", amount, cur, "FX holding adjusted to cost (realised loss)", t, **meta)]
+        else:
+            amount = -amount
+            entries = [line(pos, "DEBIT", amount, cur, "FX holding adjusted to cost (realised gain)", t, **meta),
+                       line(system_account_id(db, "4003", cur), "CREDIT", amount, cur, "Realised FX gain", t, **meta)]
+        b = BuiltTransaction(entries, f"Realised FX {'loss' if entries[0]['narrative'] == 'Realised FX loss' else 'gain'} on {p.conversion_journal_id}",
+                             reference_id=p.conversion_journal_id, context={"amount": str(amount)})
+        for e in entries:
+            e["reference_id"] = p.conversion_journal_id
+        return b
+
+    def check_limits(self, db, p, built):
+        if ledger_count(db, tx_types=[self.transaction_type], exclude_reversed=True,
+                        meta={"conversion_journal_id": str(p.conversion_journal_id)}):
+            raise business_rule("ALREADY_REALISED", "TXN_4066", "The realised result of this conversion is already booked.")
+
+
+register(FXRealisedHandler())

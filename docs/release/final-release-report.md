@@ -1,6 +1,6 @@
 # NovaPay Ledger System - final release verification report
 
-> **Historical document (2026-12-05/06).** All test counts and coverage figures in this report (351 passed / 387 passed, 96%) are results *of that date* and are kept unchanged as evidence. They are **not** the current numbers. Current status (2026-12-11, code at `c9f9888` plus the documentation commit): last verified full Docker suite 780 passed, 8 skipped, 0 failed; freshly measured coverage in `docs/coverage/README.md`; migrations 026 files (021-026 applied to `novapay_test` only, main `novapay` at 020). Later stages (scheduler, FX report job, real crash-recovery tests, Parquet export) are described in `docs/submission-notes.md` section H and `docs/reviews/final-review.md` section 5.
+> **Historical document (2026-12-05/06).** All test counts and coverage figures in this report (351 passed / 387 passed, 96%) are results *of that date* and are kept unchanged as evidence. They are **not** the current numbers. Current status (2026-12-11, code at `c9f9888` plus the documentation commit): last verified full Docker suite 780 passed, 8 skipped, 0 failed; freshly measured coverage in `docs/coverage/README.md`; migrations: 27 files, numbered 001–026 plus 001a (021-026 applied to `novapay_test` only, main `novapay` at 020). Phase 1 (2026-12-12, uncommitted): 886 passed, 0 failed, 8 skipped, 95% coverage, 35 migration files (001–034 plus 001a), hash chain VERIFIED over 22,227 entries (`docs/coverage/README.md`, `docs/compliance/phase1-matrix.md`); the figures in this report remain historical. Later stages (scheduler, FX report job, real crash-recovery tests, Parquet export) are described in `docs/submission-notes.md` section H and `docs/reviews/final-review.md` section 5.
 
 > ## Addendum 2026-12-05/06: release blockers K1 and K2 remediated
 > | Blocker | Result | Evidence |
@@ -75,7 +75,7 @@ External identity provider and key management; TLS termination; rate limiting/WA
 | # | Issue | Severity |
 |---|---|---|
 | K1 | ~~**Unauthenticated/unauthorised read endpoints** (verified live, 200 with no header): trial-balance, reconciliation (also writes a status row), `GET /transactions/{id}`, `GET /accounts/{id}/balance`, currency-exposure, FX reads, transaction-types, health/database~~ **FIXED (see addendum)** | was High |
-| K2 | ~~Early git history (initial commit; removed from code in the next commit) contained the project's default development DB password, and the live compose database still uses it. No git remote exists, so nothing was pushed. History not rewritten (your decision) | Medium~~ **FIXED: password rotated, history cleaned (see addendum)** |
+| K2 | ~~Early git history (initial commit; removed from code in the next commit) contained the project's default development DB password, and the live compose database still uses it. No git remote exists, so nothing was pushed. History not rewritten (your decision)~~ **FIXED: password rotated, history cleaned (see addendum)** | was Medium |
 | K3 | Header-mode default (`X-User-Id` trusted) in compose; JWT mode is HS256-only with a shared secret, no revocation | Medium |
 | K4 | Throughput bounded by one chain lock: ~23 postings/s measured | Design limit |
 | K5 | One historical chain-position gap acknowledged in `novapay_test` (cause fixed by migration 018) | Low, disclosed |

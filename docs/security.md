@@ -66,7 +66,7 @@ appear in the log.
 |---|---|
 | External identity provider / gateway (login, token issuance, rotation, revocation) | NOT implemented - required |
 | TLS termination | NOT implemented - required (service speaks plain HTTP) |
-| Rate limiting / abuse protection | NOT implemented - gateway required |
+| Rate limiting / abuse protection | HTTP 429 token bucket per identity (in-process, per worker; Phase 1). A gateway is still needed for distributed limits, WAF and DDoS protection |
 | WAL archiving / point-in-time recovery | NOT configured; only logical `pg_dump` was drilled |
 | Multi-instance API performance and pool tuning | NOT tested (single instance only) |
 | Authorisation on every endpoint | IMPLEMENTED and tested (previously open reads fixed); depends on the IdP issuing `sub` = owner reference |
@@ -76,7 +76,7 @@ appear in the log.
 
 * Header mode trusts `X-User-Id`; production must use `jwt` mode or an authenticating gateway.
 * HS256 uses a shared secret: anyone holding it can mint tokens. Rotate it; prefer RS256/JWKS when available.
-* No rate limiting, account lockout, token revocation list, or WAF in this service - gateway responsibilities.
+* No account lockout, token revocation list or WAF in this service - gateway responsibilities. Rate limiting exists only as an in-process per-worker token bucket (see the rate-limiting entry below).
 * Authorisation is enforced server-side on every route (`app/security.py`, table in `docs/api/endpoint-inventory.md`):
   admin-only for institution-wide data (trial balance, reconciliation, reports, exposure, audit, DB health), owner-or-admin
   for accounts, participant-or-admin for transactions and FX conversions, any authenticated actor for market FX rates and
@@ -100,3 +100,13 @@ appear in the log.
   and re-computing hashes. Keep DB credentials narrow and store periodic chain-head checkpoints off-system.
 * This project has not been declared production-ready; see `docs/performance.md` and the final report for the
   evidence collected and what remains open.
+
+## Phase 1 additions (resilience and abuse controls)
+
+* **Rate limiting (A10.1):** HTTP 429 `RATE_LIMITED` / `TXN_4290` with `Retry-After`; per-identity token bucket (`NOVAPAY_RATE_LIMIT_PER_MINUTE`, default 3000, burst 500; `0` disables). The limit is per API process; keep a gateway limiter in front of the service. `/api/v1/health` is never limited.
+* **Read-only mode (A10.5):** `PUT /api/v1/admin/mode {"mode": "READ_ONLY"}` (or `NOVAPAY_READ_ONLY=true`) makes every state-changing call outside `/admin` return 503 `TXN_5031` with `Retry-After`; balances, statements and reports keep working.
+* **Admin surface:** `/api/v1/admin/*` (mode, metrics, alerts, queues, dead letters, quarantine) is ADMIN-only; the endpoint inventory lists each policy.
+* **Hash-chain quarantine:** a failed entry is recorded in `quarantined_entries` and raises a CRITICAL alert; processing continues (ADR-010). The immutable row is never modified.
+* **Closed accounts:** a database trigger refuses ledger entries on a `CLOSED` account in addition to the handler checks.
+* **Remittances:** the LRS/TCS counters and the FEMA receipt are append-only (UPDATE/DELETE rejected by trigger).
+* Known limits unchanged: authentication still needs an external identity provider; TLS and network controls are the platform's job.
