@@ -68,15 +68,16 @@ CRITICAL: `UNBALANCED_JOURNAL`, `DUPLICATE_LEDGER_IDEMPOTENCY_KEY`,
 `REVERSAL_ORIGINAL_MISSING`, `REVERSAL_OF_REVERSAL`, `MULTIPLE_POSTED_REVERSALS`,
 `REVERSAL_AMOUNT_MISMATCH`, `HASH_CHAIN_INTEGRITY` (from the verifier).
 WARNING: `POSTED_JOURNAL_WITHOUT_POSTED_AT`.
-INFO (opt-in `include_heuristics=true`): `LARGE_ROUND_AMOUNT` - a review prompt,
-configurable via `NOVAPAY_AUDIT_ROUND_AMOUNT_MIN/UNIT`, not evidence of fraud.
+INFO (opt-in `include_heuristics=true`): `LARGE_ROUND_AMOUNT` (configurable via
+`NOVAPAY_AUDIT_ROUND_AMOUNT_MIN/UNIT`), `AFTER_HOURS_ENTRY` (customer-initiated journals posted outside
+`NOVAPAY_BUSINESS_HOURS_START/END` in `NOVAPAY_BUSINESS_TZ`; `SYSTEM*` actors excluded) and `UNUSUAL_ACCOUNT_ACTIVITY` (an entry on a customer
+account quiet for more than `NOVAPAY_UNUSUAL_ACCOUNT_QUIET_DAYS`). All are review prompts, not evidence of fraud.
 
 Several checks guard conditions the schema already forbids (foreign keys,
 unique keys, the one-reversal index). They stay because they prove the
 constraints are intact. Not implemented because the schema cannot support them
-reliably: after-hours detection (no trustworthy local-time/actor context),
-orphaned idempotency records (a foreign key makes them impossible),
-suspicious-velocity patterns (would be statistical guesses).
+reliably: orphaned idempotency records (a foreign key makes them impossible)
+and suspicious-velocity patterns (would be statistical guesses).
 
 ## Activity log
 
