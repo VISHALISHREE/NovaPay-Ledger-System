@@ -16,7 +16,7 @@ How it stays safe:
 * the new password is random (`secrets.token_urlsafe`) and is **never printed**, logged or put on a command line;
 * the SCRAM-SHA-256 verifier is computed in Python and sent via `ALTER ROLE ... PASSWORD '<verifier>'` on stdin, so
   PostgreSQL (and its logs, even with `log_statement=all`) never sees the plaintext. Verified against a real
-  PostgreSQL by `tests/test_credentials_release.py`;
+  PostgreSQL by `tests/integration/test_credentials_release.py`;
 * it verifies the new password on both databases and that the old one is rejected; on any failure it restores the old
   verifier and leaves `.env` untouched; `.env` is replaced atomically, the previous copy is kept as `.env.prev`.
 

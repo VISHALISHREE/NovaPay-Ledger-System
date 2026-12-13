@@ -55,7 +55,7 @@ O(entries). Snapshot timing is not comparable across runs: the first full snapsh
 1.1-1.5 s, later ones are incremental at 10-17 ms; no snapshot improvement is claimed. Index cost: 37 MB (table incl. all indexes: 206 MB; heap alone 78 MB)
 and extra write work per posting (not separately measured).
 
-Statement paging is covered by `tests/test_statement_paging_stage8.py`, which proves the new SQL returns exactly
+Statement paging is covered by `tests/integration/test_statement_paging_stage8.py`, which proves the new SQL returns exactly
 the same rows and running balances as the old full-window SQL for every page (mutation-checked).
 
 ## 3. Online migration under load (zero-downtime check)

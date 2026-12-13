@@ -35,5 +35,4 @@ See `docs/performance.md` section 1.
 ## Limitations
 * Non-negativity is enforced by application logic under lock, not by a database CHECK (wallet balances are derived, not stored).
 * Throughput is bounded by the single chain lock: roughly 20-25 postings per second on the developer machine.
-* The PDF's `src/services/concurrencyControl.js` and a k6/Locust load test are not provided; concurrency is exercised with
-  threads inside pytest.
+* The PDF's `src/services/concurrencyControl.js` is not provided as such (locking lives in `src/services/ledger_service.py` and `account_service.py`). Concurrency is exercised with threads inside pytest (`tests/load/test_stress_stage8.py`) and with k6 scripts (`tests/load/concurrent-withdrawal.js`, `concurrent-p2p.js`).

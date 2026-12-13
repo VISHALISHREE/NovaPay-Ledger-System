@@ -61,7 +61,7 @@ short lock, compare, swap names, recreate the view; (5) keep the old table until
 
 ## Rollback
 
-Documented in the header of migration 030 and **exercised by `tests/test_partitioning_phase1.py`** on a throw-away database: while
+Documented in the header of migration 030 and **exercised by `tests/integration/test_partitioning_phase1.py`** on a throw-away database: while
 `ledger_entries_pre_partition` exists, copy back any entries posted after the migration (hashes unchanged), verify counts and the chain, drop the
 partitioned copy and the guard, rename the frozen table and its constraints back, recreate the indexes and the view. Verified result: identical
 rows, positions and hashes, chain VERIFIED.

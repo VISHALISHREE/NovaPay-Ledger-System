@@ -1,6 +1,6 @@
 # Part B scenario walkthroughs (spec B6) - design and how to run them
 
-All four scenarios are implemented in code and tested (`tests/test_settlement_phase1.py`, `test_remittance_phase1.py`,
+All four scenarios are implemented in code and tested (`tests/integration/test_settlement_phase1.py`, `test_remittance_phase1.py`,
 `test_partb_scenarios_phase1.py`). Every money movement goes through the ordinary transaction pipeline (account locks, balance rules,
 idempotency, hash chain), so each journal balances per currency and is immutable.
 
