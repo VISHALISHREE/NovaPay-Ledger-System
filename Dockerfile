@@ -1,8 +1,8 @@
 FROM python:3.12.16-slim
 WORKDIR /app
 ENV PYTHONPATH=/app PYTHONUNBUFFERED=1
-COPY backend/requirements.txt backend/requirements-parquet.txt ./
-RUN pip install --no-cache-dir -r requirements.txt -r requirements-parquet.txt
+COPY backend/requirements.txt backend/requirements-test.txt backend/requirements-parquet.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-test.txt -r requirements-parquet.txt
 COPY backend/app ./app
 COPY backend/tests ./tests
 COPY migrations ./migrations

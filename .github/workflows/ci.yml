@@ -70,7 +70,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-      - run: pip install -r backend/requirements.txt -r backend/requirements-parquet.txt pytest-cov
+      - run: pip install -r backend/requirements.txt -r backend/requirements-test.txt -r backend/requirements-parquet.txt
       - name: Migrate a clean database, then again (idempotent), then seed
         run: |
           python scripts/migrate.py up --seed

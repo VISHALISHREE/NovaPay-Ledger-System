@@ -1,0 +1,5 @@
+# Test and load-test tooling (pytest, FastAPI's TestClient needs httpx, scripts/load_100_users.py uses httpx).
+# Installed in the Docker image so `docker compose --profile test run tests` works; not needed to serve the API.
+pytest==8.3.5
+httpx==0.28.1
+pytest-cov==6.1.1
