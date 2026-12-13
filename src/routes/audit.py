@@ -52,6 +52,8 @@ def verify(
         "define the verified chain span.")),
     end_date: str | None = Query(default=None, description=(
         "ISO date (inclusive, end of UTC day) or datetime.")),
+    from_date: str | None = Query(default=None, description="Alias of start_date (specification name)."),
+    to_date: str | None = Query(default=None, description="Alias of end_date (specification name)."),
     actor: str = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -62,6 +64,8 @@ def verify(
     positions); 401/403 = not an admin; 422 = bad date input.
     """
 
+    start_date = start_date or from_date
+    end_date = end_date or to_date
     start = _parse_bound(start_date, "start_date", end_of_day=False)
     end = _parse_bound(end_date, "end_date", end_of_day=True)
     if start and end and start > end:

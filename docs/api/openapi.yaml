@@ -445,6 +445,20 @@ paths:
           type: string
           nullable: true
         description: ISO date (inclusive) or datetime
+      - name: from
+        in: query
+        required: false
+        description: Alias of start_date (specification name).
+        schema:
+          type: string
+          nullable: true
+      - name: to
+        in: query
+        required: false
+        description: Alias of end_date (specification name).
+        schema:
+          type: string
+          nullable: true
       - name: page
         in: query
         required: false
@@ -507,6 +521,20 @@ paths:
         required: false
         schema:
           title: End Date
+          type: string
+          nullable: true
+      - name: from
+        in: query
+        required: false
+        description: Alias of start_date (specification name).
+        schema:
+          type: string
+          nullable: true
+      - name: to
+        in: query
+        required: false
+        description: Alias of end_date (specification name).
+        schema:
           type: string
           nullable: true
       - name: x-user-id
@@ -1183,6 +1211,20 @@ paths:
           type: string
           nullable: true
         description: ISO date (inclusive, end of UTC day) or datetime.
+      - name: from_date
+        in: query
+        required: false
+        description: Alias of start_date (specification name).
+        schema:
+          type: string
+          nullable: true
+      - name: to_date
+        in: query
+        required: false
+        description: Alias of end_date (specification name).
+        schema:
+          type: string
+          nullable: true
       - name: x-user-id
         in: header
         required: false

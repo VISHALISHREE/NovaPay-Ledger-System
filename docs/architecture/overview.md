@@ -34,7 +34,7 @@ client / gateway -> [AuthMiddleware: header | jwt] -> routes -> executor -> hand
 ## Components
 `app/auth.py` identity (header or HS256 JWT) - `app/routes/*` HTTP - `app/services/transactions/*` 23 handlers
 (20 specified + grant, reversal, FX revaluation) - `ledger_service` posting/hash chain - `audit_service`,
-`anomaly_service` (14 checks) - `report_service`, `trial_balance_service`, `snapshot_service` - `archive_service`
+`anomaly_service` (16 checks) - `report_service`, `trial_balance_service`, `snapshot_service` - `archive_service`
 (warm partitions, cold export) - `routes/health.py`.
 Scripts: `migrate.py`, `verify_hashes.py`, `manage_partitions.py`, `archive_partition.py`,
 `acknowledge_chain_gap.py`, `benchmark_stage8.py`, `load_during_event.py`.

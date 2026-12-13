@@ -59,15 +59,17 @@ services:
       migrate:
         condition: service_completed_successfully
 
-  # Scheduled jobs (ADR-008). Opt-in: `docker compose --profile scheduler up -d scheduler`. Nothing is scheduled
-  # unless NOVAPAY_SCHEDULER_JOBS names a job; jobs are UTC and duplicate-guarded by job_runs. Posting jobs stay in
-  # REPORT_ONLY mode until the project owner approves otherwise.
+  # Scheduled jobs (ADR-008). Opt-in service: `docker compose --profile scheduler up -d scheduler`. Once started it runs
+  # the read-only jobs by default (EOD trial balance, nightly hash-chain verification, FX revaluation REPORT, FX holding
+  # monitor); override with NOVAPAY_SCHEDULER_JOBS. The ledger-posting job (fx_revaluation_posting) is never enabled by
+  # default: add it to NOVAPAY_SCHEDULER_JOBS only with the project owner's approval. Jobs are UTC and duplicate-guarded
+  # by job_runs.
   scheduler:
     <<: *app
     profiles: ["scheduler"]
     environment:
       DATABASE_URL: postgresql+psycopg://novapay:${POSTGRES_PASSWORD:?}@db:5432/novapay
-      NOVAPAY_SCHEDULER_JOBS: ${NOVAPAY_SCHEDULER_JOBS:-}
+      NOVAPAY_SCHEDULER_JOBS: ${NOVAPAY_SCHEDULER_JOBS:-eod_trial_balance,hash_chain_verification,fx_revaluation_report,fx_holding_monitor}
       NOVAPAY_SCHEDULER_POLL_SECONDS: ${NOVAPAY_SCHEDULER_POLL_SECONDS:-30}
       # UTC "HH:MM". Unset/empty = the job's default (EOD 23:55, hash verification 02:00, FX report 23:30).
       NOVAPAY_SCHEDULE_EOD_TRIAL_BALANCE_AT: ${NOVAPAY_SCHEDULE_EOD_TRIAL_BALANCE_AT:-}

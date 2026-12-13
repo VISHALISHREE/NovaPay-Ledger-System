@@ -64,6 +64,8 @@ def account_statement(
     account_id: int,
     start_date: str | None = Query(default=None, description="ISO date/datetime (effective_date >=)"),
     end_date: str | None = Query(default=None, description="ISO date (inclusive) or datetime"),
+    from_: str | None = Query(default=None, alias="from", description="Alias of start_date (specification name)."),
+    to: str | None = Query(default=None, description="Alias of end_date (specification name)."),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
     x_user_id: str | None = Header(default=None),
@@ -73,7 +75,7 @@ def account_statement(
     continues across pages. Ordered by (effective_date, chain_position)."""
 
     _authorise_statement(db, account_id, x_user_id)
-    start, end = _range(start_date, end_date)
+    start, end = _range(start_date or from_, end_date or to)
     return report_service.account_statement(db, account_id, start, end, page, page_size)
 
 
@@ -82,13 +84,15 @@ def account_statement_csv(
     account_id: int,
     start_date: str | None = Query(default=None),
     end_date: str | None = Query(default=None),
+    from_: str | None = Query(default=None, alias="from"),
+    to: str | None = Query(default=None),
     x_user_id: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
     """The whole date range as CSV (amounts keep four decimals)."""
 
     _authorise_statement(db, account_id, x_user_id)
-    start, end = _range(start_date, end_date)
+    start, end = _range(start_date or from_, end_date or to)
     body = report_service.statement_csv(db, account_id, start, end)
     return Response(
         content=body, media_type="text/csv; charset=utf-8",

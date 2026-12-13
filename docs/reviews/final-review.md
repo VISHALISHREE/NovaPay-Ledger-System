@@ -59,5 +59,17 @@ asserted. Where text below describes the earlier state it is marked *historical*
 * **Stage 8:** optional Parquet cold export / verify / restore alongside CSV (same content digest; optional `pyarrow`; local files, no object store).
 * Last verified full Docker suite at `c9f9888`: **780 passed, 8 skipped, 0 failed**; hash chain verified (507,300 entries in the test database, 0 failed). Fresh coverage run on 2026-12-11 (started 09:57Z): 780 passed, 8 skipped, 0 failed, **97% line coverage** (3,743 statements, 125 missed) - `docs/coverage/README.md`.
 
-## 6. Verdict
-The ledger core is implemented, tested and crash-recovery hardened. The project is **still not** a full match for the PDF. Remaining deviations and gaps (all documented, none hidden): native partitioning of the hot ledger (ADR-003), UUID v7, no entry-level status column (derived view), lifecycle `INITIATED` not persisted, repository layout differs from the mandatory tree, no S3 object store, Reversal Summary report and external reconciliation, rate limiting (gateway), graceful degradation features, anomaly heuristics beyond large-round-amount, FX revaluation posting not scheduled, jobs opt-in, Speed Demon performance target not met, no CI/lint, identity normalisation (ADR-008 decision 5) open. Migrations 021-026 are applied to `novapay_test` only; the main database is at 020.
+## 6. Verdict (final completion phase, 2026-12-13)
+The ledger core is implemented, tested and crash-recovery hardened, and the specification's Parts A, B and C functionality is
+implemented and tested (full Docker suite 981 passed, 8 skipped, 0 failed, 95 % coverage; hash chain verified; per-currency trial
+balance balanced). The project is **still not** a literal match for every line of the PDF. Remaining gaps, all documented and
+none hidden (details in `docs/submission-notes.md` and `docs/compliance/final-matrix.md`):
+* `src/controllers/` does not exist as a separate package (PARTIAL): route handlers stay in `src/routes/`.
+* No S3/Athena object store (local gzip CSV or Parquet); real payment gateway, bank and FX providers are simulated behind interfaces.
+* Speed Demon target (p99 < 100 ms at 100 users) not met; 10,000 transactions/minute not achieved (about 23 postings/s measured).
+* Day 13 literal archive-then-drop acceptance is only partial (detach refused for partitions younger than 7 years; archive never deletes hot rows).
+* No physical entry-level `status` column (a derived view is used under immutability); identity normalisation (ADR-008 decision 5) open.
+* Code is checked by Ruff (defect rules) but is not auto-formatted by Black or `ruff format`.
+* The CI workflow has never run on GitHub Actions; branch protection and daily GitHub commit history cannot be created retroactively.
+* The live `novapay` database is still at migration 020; migrations 021-036 are verified on isolated databases only.
+* The AI-tool acknowledgement in `docs/submission-notes.md` is unsigned; the project owner must sign it.

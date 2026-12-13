@@ -777,3 +777,30 @@ def test_reports_return_strings_with_four_decimals_never_floats(client, wallet_f
     for c in bs["currencies"]:
         for key in ("total_assets", "total_liabilities", "total_equity", "difference"):
             assert isinstance(c[key], str) and len(c[key].split(".")[1]) == 4
+
+
+# ============================================ specification parameter names
+
+def test_statement_accepts_spec_from_and_to_parameters(client, wallet_factory):
+    w, u = wallet_factory()
+    fund(client, w, u, "10.00")
+    base = client.get(f"/api/v1/accounts/{w}/statement", headers={"X-User-Id": u},
+                      params={"start_date": "2000-01-01", "end_date": "2999-01-01"})
+    spec = client.get(f"/api/v1/accounts/{w}/statement", headers={"X-User-Id": u},
+                      params={"from": "2000-01-01", "to": "2999-01-01"})
+    assert base.status_code == spec.status_code == 200
+    assert spec.json()["entries"] == base.json()["entries"] and len(spec.json()["entries"]) == 1
+    future = client.get(f"/api/v1/accounts/{w}/statement", headers={"X-User-Id": u},
+                        params={"from": "2998-01-01", "to": "2999-01-01"})
+    assert future.json()["entries"] == []
+    csv = client.get(f"/api/v1/accounts/{w}/statement.csv", headers={"X-User-Id": u},
+                     params={"from": "2998-01-01", "to": "2999-01-01"})
+    assert csv.status_code == 200 and len(csv.text.strip().splitlines()) == 1     # header only
+
+
+def test_audit_verify_accepts_spec_from_date_and_to_date(client):
+    h = {"X-User-Id": "ADMIN:auditor"}
+    r = client.get("/api/v1/audit/verify", headers=h, params={"from_date": "2000-01-01", "to_date": "2999-01-01"})
+    assert r.status_code == 200 and r.json()["status"] == "VERIFIED"
+    bad = client.get("/api/v1/audit/verify", headers=h, params={"from_date": "2999-01-01", "to_date": "2000-01-01"})
+    assert bad.status_code == 422

@@ -125,11 +125,9 @@ anchored externally (see 3.4). Since P1, `test_ledger_immutability_p1.py` execut
   design is a detached asymmetric signature verified against a pinned public key, which needs the `cryptography` package this deployment does not ship.
   There is no live custodian feed, and the ledger has no bank-cash account, so confirmations are tied to whichever system account the operator names.
 
-### 3.3 Anomaly detection [PARTIAL]
-`anomaly_service.py` runs 14 checks: unbalanced journals, duplicate keys, orphan entries, currency mismatch, reversal anomalies and
-(opt-in) `LARGE_ROUND_AMOUNT`. **Not implemented:** after-hours postings and "user rarely touches this account" heuristics, which the
-PDF asks about.
-> **Phase 1 update (2026-12-12):** the after-hours (`AFTER_HOURS_ENTRY`) and unusual-account (`UNUSUAL_ACCOUNT_ACTIVITY`) heuristics are now implemented in `anomaly_service` as opt-in review prompts; the sentence above is historical.
+### 3.3 Anomaly detection [IMPLEMENTED]
+`anomaly_service.py` runs 16 checks (13 integrity checks plus 3 opt-in heuristics): unbalanced journals, duplicate keys, orphan entries, currency mismatch, reversal anomalies and
+(opt-in heuristics, severity INFO) `LARGE_ROUND_AMOUNT`, `AFTER_HOURS_ENTRY` and `UNUSUAL_ACCOUNT_ACTIVITY` (an entry on a customer account that had been quiet for more than `NOVAPAY_UNUSUAL_ACCOUNT_QUIET_DAYS`). The heuristics are review prompts, not proof of fraud.
 
 ### 3.4 Tamper-evident export for a period [IMPLEMENTED]
 `GET /api/v1/audit/export?from_date&to_date` (admin) and `scripts/ledger_export.py export|verify` (`services/ledger_export.py`) produce a bundle of
