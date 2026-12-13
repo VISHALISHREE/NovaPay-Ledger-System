@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from src.database import get_db
 from src.errors import forbidden, not_found, service_unavailable, unauthenticated
 from src.services import fx_service
-from src.security import authorize_journal, require_actor, require_admin
+from src.middleware.security import authorize_journal, require_actor, require_admin
 from src.services.transactions.common import is_privileged
 from src.utils.circuit_breaker import CircuitOpenError
 

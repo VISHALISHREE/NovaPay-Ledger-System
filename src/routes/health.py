@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from src.security import require_admin
+from src.middleware.security import require_admin
 from src.database import get_db
 from src import integrations
 from src.services import archive_service, ops_service, quarantine_service

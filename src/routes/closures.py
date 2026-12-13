@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from src.database import get_db
 from src.errors import bad_request, forbidden, not_found
-from src.security import require_actor, require_admin
+from src.middleware.security import require_actor, require_admin
 from src.services import closure_service
 from src.services.transactions.common import is_privileged
 

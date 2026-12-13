@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from src.database import get_db
 from src.errors import ApiError
-from src.security import require_admin
+from src.middleware.security import require_admin
 from fastapi import Body
 
 from src.services import external_reconciliation, report_service, reversal_report, snapshot_service, upi_reconciliation

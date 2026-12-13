@@ -23,7 +23,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 
-from src.audit_log import sanitise_actor
+from src.middleware.audit_log import sanitise_actor
 from src.database import SessionLocal
 from src.models.ledger import LedgerEntry
 from src.services.anomaly_service import detect_anomalies
@@ -549,7 +549,7 @@ def test_actor_is_sanitised_against_log_injection(client, audit_records):
 def test_middleware_failure_never_breaks_request(client, monkeypatch):
     def boom(_msg):
         raise RuntimeError("log sink down")
-    monkeypatch.setattr("src.audit_log.audit_logger.info", boom)
+    monkeypatch.setattr("src.middleware.audit_log.audit_logger.info", boom)
     r = client.get("/api/v1/accounts/1/balance", headers={"X-User-Id": "ADMIN_test_reader"})
     assert r.status_code in (200, 404)      # request unaffected
     assert "X-Request-ID" in r.headers

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from src.database import get_db
 from src.errors import ApiError, bad_request
-from src.security import require_admin
+from src.middleware.security import require_admin
 from src.services.anomaly_service import detect_anomalies
 from src.services.audit_service import verify_chain
 

@@ -14,7 +14,7 @@ from sqlalchemy import text
 from src import config, integrations
 from src.database import SessionLocal
 from src.main import create_app
-from src.rate_limit import TokenBuckets
+from src.middleware.rate_limit import TokenBuckets
 from src.services import fx_service, ops_jobs, ops_service, quarantine_service, retry_queue
 from src.services.transaction_executor import stale_processing_keys
 from src.utils.circuit_breaker import CircuitBreaker

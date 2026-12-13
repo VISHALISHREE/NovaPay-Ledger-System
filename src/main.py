@@ -7,12 +7,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from src import config
-from src.audit_log import audit_log_middleware
-from src.auth import AuthMiddleware, validate_security_config
+from src.middleware.audit_log import audit_log_middleware
+from src.middleware.auth import AuthMiddleware, validate_security_config
 from src.errors import ApiError, error_body
-from src.request_context import current_request_id
+from src.middleware.request_context import current_request_id
 from src.services import ops_service
-from src.rate_limit import TokenBuckets, make_rate_limit_middleware
+from src.middleware.rate_limit import TokenBuckets, make_rate_limit_middleware
 from src.routes.accounts import router as accounts_router
 from src.routes.admin import router as admin_router
 from src.routes.audit import router as audit_router

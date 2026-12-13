@@ -119,7 +119,7 @@ const EVIDENCE = [
   { day: '5', topic: 'Transaction types 5-8, OpenAPI, audit logging',
     spec: 'Merchant QR/online, bill payment, interest accrual; OpenAPI 3.0; request logging middleware; Phase 1 checklist.',
     pdf: ['docs/api/openapi-notes.md', 'docs/api/endpoint-inventory.md', 'docs/reviews/phase1-checklist.md'],
-    ref: [X('merchant.py'), X('bill.py'), X('interest.py'), 'src/audit_log.py', 'docs/api/openapi.yaml', T('test_transaction_types.py'), T('test_audit_stage6.py')],
+    ref: [X('merchant.py'), X('bill.py'), X('interest.py'), 'src/middleware/audit_log.py', 'docs/api/openapi.yaml', T('test_transaction_types.py'), T('test_audit_stage6.py')],
     status: 'Done', note: 'openapi.yaml (OpenAPI 3.0.3) is referenced, not embedded in the PDFs. It is a mechanical conversion of the generated 3.1 document; Swagger UI rendering was not checked (D7).' },
   { day: '6', topic: 'Multi-currency and exchange rates',
     spec: 'exchange_rate_snapshots; rate service with validity window; FX conversion type 15; sample rates; incident 006.',
@@ -179,7 +179,7 @@ const EVIDENCE = [
   { day: 'Phase 1', topic: 'Parts A and B completion (2026-12-12)',
     spec: 'Specification Parts A and B mandatory items: resilience, reports, UUID v7, partitioning, remittance, settlement, closure, CI.',
     pdf: ['docs/compliance/phase1-matrix.md', 'docs/part-b-scenarios.md', 'docs/architecture/ADR-009-live-ledger-partitioning.md', 'docs/architecture/ADR-010-resilience-and-degradation.md', 'docs/compliance/regulatory-mapping.md'],
-    ref: ['migrations/027_uuid_v7_defaults.sql', 'migrations/030_partition_ledger_entries.sql', 'migrations/034_contra_account_types.sql', 'src/rate_limit.py', 'src/integrations.py', 'src/services/retry_queue.py', 'src/services/reversal_report.py', 'src/services/external_reconciliation.py', 'tests/integration/test_resilience_phase1.py', 'tests/integration/test_partitioning_phase1.py', 'tests/integration/test_partb_scenarios_phase1.py', 'scripts/load_100_users.py', '.github/workflows/ci.yml'],
+    ref: ['migrations/027_uuid_v7_defaults.sql', 'migrations/030_partition_ledger_entries.sql', 'migrations/034_contra_account_types.sql', 'src/middleware/rate_limit.py', 'src/integrations.py', 'src/services/retry_queue.py', 'src/services/reversal_report.py', 'src/services/external_reconciliation.py', 'tests/integration/test_resilience_phase1.py', 'tests/integration/test_partitioning_phase1.py', 'tests/integration/test_partb_scenarios_phase1.py', 'scripts/load_100_users.py', '.github/workflows/ci.yml'],
     status: 'Partly done: see matrix', note: '886 passed, 0 failed, 8 skipped; 95% coverage; hash chain VERIFIED over 22,227 entries; OpenAPI 3.0.3 with 58 paths. NOT met: the Speed Demon target (p99 7,108 ms at 100 users). The CI workflow is written but has never been executed. The payment gateway, bank-transfer API and FX provider are simulated. S3 / Athena is unavailable. Migrations 021-034 are not applied to the main novapay database. These PDFs have not been regenerated for Phase 1.' },
 ];
 

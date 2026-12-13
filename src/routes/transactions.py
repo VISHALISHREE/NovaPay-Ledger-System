@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from src.database import get_db
 from src.errors import unauthenticated
-from src.security import authorize_journal, require_actor
+from src.middleware.security import authorize_journal, require_actor
 from src.services.transaction_executor import process_transaction, render_journal
 from src.services.transactions import REGISTRY
 

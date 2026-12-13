@@ -2,7 +2,7 @@ from fastapi import APIRouter, Body, Depends
 from sqlalchemy.orm import Session
 
 from src.database import get_db
-from src.security import require_admin
+from src.middleware.security import require_admin
 from src.services import balance_confirmations as svc
 
 router = APIRouter(prefix="/confirmations", tags=["External confirmations"])

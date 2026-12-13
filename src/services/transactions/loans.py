@@ -23,10 +23,11 @@ from uuid import UUID
 from pydantic import Field, field_validator
 
 from src import config
+from src.validators import reject_float
 from src.errors import business_rule, retryable_conflict, not_found
 from src.services.transactions.base import (
     Amount, BasePayload, BuiltTransaction, Currency, TransactionHandler,
-    register, _reject_float,
+    register,
 )
 from src.services.transactions.common import (
     add_months, check_limit, fetch_one, ledger_sum, line,
@@ -59,7 +60,7 @@ class DisbursementPayload(BasePayload):
     @field_validator("annual_rate", mode="before")
     @classmethod
     def _no_float(cls, v):
-        return _reject_float(v)
+        return reject_float(v)
 
 
 def plan_catchup(loan, pay_date, prepayment):
@@ -277,7 +278,7 @@ class EMIPayload(BasePayload):
     @field_validator("prepayment", mode="before")
     @classmethod
     def _no_float(cls, v):
-        return _reject_float(v)
+        return reject_float(v)
 
 
 class LoanEMIHandler(TransactionHandler):

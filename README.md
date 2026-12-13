@@ -61,7 +61,7 @@ client / gateway -> [AuthMiddleware: header | jwt] -> routes -> executor -> hand
 
 | Layer | Location |
 |---|---|
-| HTTP routes, auth, middleware | `src/routes/`, `src/auth.py` |
+| HTTP routes, auth, middleware | `src/routes/`, `src/middleware/auth.py` |
 | Transaction handlers (23: 20 specified + grant, reversal, FX revaluation) | `src/services/transactions/` |
 | Posting, hash chain, idempotent executor and crash recovery | `ledger_service.py`, `transaction_executor.py` |
 | Audit, anomaly checks (14), trial balance, reports, snapshots | `audit_service.py`, `anomaly_service.py`, `trial_balance_service.py`, `report_service.py`, `snapshot_service.py` |

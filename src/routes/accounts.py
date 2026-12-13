@@ -6,7 +6,7 @@ from src.database import get_db
 from src.errors import ApiError, not_found, unauthenticated
 from src.services import report_service
 from src.services.balance_service import get_normal_balance
-from src.security import authorize_account, require_actor
+from src.middleware.security import authorize_account, require_actor
 from src.utils.dates import parse_bound
 
 router = APIRouter(tags=["Accounts"])

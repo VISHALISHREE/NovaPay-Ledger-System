@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from src import integrations, metrics
 from src.database import get_db
 from src.errors import bad_request, service_unavailable
-from src.security import require_admin
+from src.middleware.security import require_admin
 from src.services import ops_service, quarantine_service, refund_breaker, retry_queue
 
 router = APIRouter(prefix="/admin", tags=["Operations"])

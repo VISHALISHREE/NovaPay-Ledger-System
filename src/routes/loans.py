@@ -4,7 +4,7 @@ from uuid import UUID
 
 from src.database import get_db
 from src.errors import not_found
-from src.security import authorize_account, require_actor
+from src.middleware.security import authorize_account, require_actor
 from src.services.transactions.loans import loan_state, loan_summary
 
 router = APIRouter(prefix="/loans", tags=["Loans"])

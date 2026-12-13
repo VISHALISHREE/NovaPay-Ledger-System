@@ -11,7 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from src import auth, config
+from src import config
+from src.middleware import auth
 from src.database import SessionLocal, get_db
 from src.main import create_app
 from tests.integration.test_api_transactions import deposit_body, post

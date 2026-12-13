@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from src.database import get_db
 from src.errors import bad_request
-from src.security import require_admin
+from src.middleware.security import require_admin
 from src.services import settlement_service
 
 router = APIRouter(prefix="/settlements", tags=["Settlement"])
