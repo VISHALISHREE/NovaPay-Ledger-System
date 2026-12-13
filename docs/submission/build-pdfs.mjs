@@ -98,7 +98,7 @@ const EVIDENCE = [
   { day: '1', topic: 'Repository setup, Docker, Chart of Accounts',
     spec: 'Repo with README, Dockerfile, docker-compose.yml, .env.example; accounts migration; CoA seed; compose up migrates and seeds; ADR-001.',
     pdf: ['README.md', 'docs/architecture/ADR-001-technology-stack.md', 'docs/deployment.md'],
-    ref: ['backend/Dockerfile', 'docker-compose.yml', '.env.example', 'migrations/001_create_accounts.sql', 'migrations/007_add_chart_of_accounts_gaps.sql', 'seeds/financial_accounts.sql', 'seeds/reference_data.sql'],
+    ref: ['Dockerfile', 'docker-compose.yml', '.env.example', 'migrations/001_create_accounts.sql', 'migrations/007_add_chart_of_accounts_gaps.sql', 'seeds/financial_accounts.sql', 'seeds/reference_data.sql'],
     status: 'Done',
     note: 'Files are named differently from the spec (001_create_accounts.sql, seeds/financial_accounts.sql); layout deviation D5. A clean-clone `docker compose up` was performed on 2026-12-11/12 in an isolated Compose project (27 migrations applied, API healthy; see the Clean-clone verification section of the coverage report).' },
   { day: '2', topic: 'Ledger entry schema and hash chain',
@@ -206,7 +206,7 @@ EVIDENCE.push(
   { day: 'Phase 3', topic: 'Parts E and F and final verification (2026-12-12)',
     spec: 'Tools and quality (Docker, pinned runtimes, k6 load tests, linting, pre-commit, CI, coverage exports, schema diagram) and the submission package.',
     pdf: ['docs/compliance/final-matrix.md', 'docs/coverage/README.md', 'docs/performance.md'],
-    ref: ['backend/Dockerfile', 'docker-compose.yml', 'ruff.toml', '.pre-commit-config.yaml', '.github/workflows/ci.yml', 'docs/schema/schema.png', 'docs/schema/schema.mmd', 'scripts/dev/gen_schema_diagram.py', 'scripts/dev/run_unit_tests.py', 'docs/coverage/coverage.json', 'docs/coverage/html/index.html', 'docs/benchmarks/k6_phase3.json'],
+    ref: ['Dockerfile', 'docker-compose.yml', 'ruff.toml', '.pre-commit-config.yaml', '.github/workflows/ci.yml', 'docs/schema/schema.png', 'docs/schema/schema.mmd', 'scripts/dev/gen_schema_diagram.py', 'scripts/dev/run_unit_tests.py', 'docs/coverage/coverage.json', 'docs/coverage/html/index.html', 'docs/benchmarks/k6_phase3.json'],
     status: 'Done except external actions', note: 'Not done: GitHub Actions execution, branch protection, repository transfer (no remote; owner authorisation), Conventional Commits for the 16 older commits (history preserved), Black-style formatting.' },
 );
 

@@ -87,4 +87,4 @@ jobs:
     needs: test
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t novapay-ledger-api backend
+      - run: docker build -t novapay-ledger-api .

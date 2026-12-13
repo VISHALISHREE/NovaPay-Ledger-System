@@ -2,7 +2,7 @@
 
 **Status:** Accepted (written retrospectively in the final remediation. Git shows the stack, including `postgres:16`, the pinned
 packages and the Dockerfile, in the initial commit, unchanged since; the original selection rationale was not recorded, so the "Why" column
-and the alternatives below are a post-hoc justification, not minutes of a past decision). **Evidence:** `backend/requirements.txt`, `backend/Dockerfile`, `docker-compose.yml`.
+and the alternatives below are a post-hoc justification, not minutes of a past decision). **Evidence:** `backend/requirements.txt`, `Dockerfile`, `docker-compose.yml`.
 
 ## Context
 PDF Part A8/E1 asks for a justified stack: PostgreSQL 15+, a typed server language (Node 20+ / Python 3.11+ / Java 21+),
@@ -12,7 +12,7 @@ arithmetic, ACID multi-row writes, row locking and database-enforced invariants 
 ## Decision
 | Concern | Choice | Pinned in | Why |
 |---|---|---|---|
-| Language | Python 3.12 (`python:3.12-slim`) | `backend/Dockerfile` | Native `decimal.Decimal` (no floating-point for money), strong test tooling, meets the 3.11+ requirement |
+| Language | Python 3.12 (`python:3.12-slim`) | `Dockerfile` | Native `decimal.Decimal` (no floating-point for money), strong test tooling, meets the 3.11+ requirement |
 | API | FastAPI 0.115.12, Uvicorn 0.34.0, Pydantic 2.11.3 | `requirements.txt` | Request validation from types, generated OpenAPI, dependency injection for testability |
 | Database | PostgreSQL 16 (`postgres:16`) | `docker-compose.yml` | Row locks, partial/covering indexes, triggers for immutability, `NUMERIC(19,4)`, `CREATE INDEX CONCURRENTLY`; exceeds the 15+ requirement |
 | Data access | SQLAlchemy 2.0.40 + psycopg 3.2.6 (raw SQL via `text()` for ledger queries) | `requirements.txt` | Explicit transactions and `FOR UPDATE`; raw SQL where precise lock/query control matters |

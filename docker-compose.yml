@@ -4,7 +4,7 @@
 x-app: &app
   build:
     context: .
-    dockerfile: backend/Dockerfile
+    dockerfile: Dockerfile
 
 services:
   db:
