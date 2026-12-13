@@ -435,6 +435,7 @@ def test_job_is_registered_report_only_disabled_by_default_and_schedule_is_confi
 
 
 def test_compose_passes_the_fx_schedule_variable_and_does_not_enable_the_job():
+    """The scheduler service runs exactly the four read-only jobs by default and never the ledger-posting job."""
     compose = next((p / "docker-compose.yml" for p in Path(__file__).resolve().parents
                     if (p / "docker-compose.yml").is_file()), None)
     if compose is None:
@@ -442,7 +443,28 @@ def test_compose_passes_the_fx_schedule_variable_and_does_not_enable_the_job():
     txt = compose.read_text(encoding="utf-8")
     block = txt[txt.index("  scheduler:"):]
     assert "NOVAPAY_SCHEDULE_FX_REVALUATION_REPORT_AT: ${NOVAPAY_SCHEDULE_FX_REVALUATION_REPORT_AT:-}" in block
-    assert "NOVAPAY_SCHEDULER_JOBS: ${NOVAPAY_SCHEDULER_JOBS:-}" in block        # default empty: nothing enabled
+
+    # The variable is passed through with an explicit default; read that default from the real file.
+    m = re.search(r"NOVAPAY_SCHEDULER_JOBS: \$\{NOVAPAY_SCHEDULER_JOBS:-([^}]*)\}", block)
+    assert m, "scheduler must pass NOVAPAY_SCHEDULER_JOBS with an explicit default"
+    default_jobs = [j.strip() for j in m.group(1).split(",") if j.strip()]
+
+    expected = {jobs.EOD_JOB, jobs.HASH_JOB, jobs.FX_JOB, jobs.FX_MONITOR_JOB}
+    assert expected == {"eod_trial_balance", "hash_chain_verification", "fx_revaluation_report", "fx_holding_monitor"}
+    assert len(default_jobs) == len(set(default_jobs)), "duplicate job in the default"
+    assert set(default_jobs) == expected, f"unexpected scheduler default: {default_jobs}"   # fails if one is added or removed
+
+    # Every default job exists and is read-only; the posting job is not among them.
+    for name in default_jobs:
+        assert name in svc.REGISTRY, name
+        assert svc.REGISTRY[name].mode == svc.REPORT_ONLY, f"{name} would post to the ledger by default"
+    assert jobs.FX_POST_JOB == "fx_revaluation_posting" and jobs.FX_POST_JOB not in default_jobs
+
+    # The posting job stays available for explicit manual invocation (`scheduler.py once <job>` accepts any registered job).
+    assert jobs.FX_POST_JOB in svc.REGISTRY and svc.REGISTRY[jobs.FX_POST_JOB].mode == svc.LIVE
+    cli = next((p / "scripts" / "scheduler.py" for p in Path(__file__).resolve().parents
+                if (p / "scripts" / "scheduler.py").is_file()), None)
+    assert cli is not None and "svc.REGISTRY.get(args.job)" in cli.read_text(encoding="utf-8")
 
 
 def test_real_run_succeeds_in_report_only_mode_and_leaves_the_ledger_unchanged():

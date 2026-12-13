@@ -15,7 +15,7 @@ permissions:
 
 env:
   POSTGRES_USER: novapay
-  POSTGRES_PASSWORD: ci-only-password-not-a-secret
+  POSTGRES_PASSWORD: ci-only-example-password
   PYTHON_VERSION: "3.12.16"
 
 jobs:
@@ -61,7 +61,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U novapay -d novapay_test" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      DATABASE_URL: postgresql+psycopg://novapay:ci-only-password-not-a-secret@localhost:5432/novapay_test
+      DATABASE_URL: postgresql+psycopg://novapay:ci-only-example-password@localhost:5432/novapay_test
       TZ: UTC
       PYTHONPATH: .
     steps:
