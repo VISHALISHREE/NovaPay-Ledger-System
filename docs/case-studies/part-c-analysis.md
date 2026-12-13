@@ -205,11 +205,42 @@ Balances are visible the moment a journal commits. **The ledger has no bank-cash
 invented**; treasury would feed external cash positions in. Sub-second at millions of rows is not demonstrated (the balance sheet over 500,000 entries took 308-362 ms
 and is O(entries), `docs/performance.md`).
 
-### 5.2 Spike of 10,000 withdrawals per minute [PARTIAL: protections exist, the throughput target is not met]
-About 167/s. Measured: roughly 23 postings/s on a laptop through one global chain lock, so the target is **not met**. Implemented: an admission gate
-(`NOVAPAY_MAX_CONCURRENT_TRANSACTIONS`), HTTP 429 token-bucket rate limiting, a retry queue with dead-letter queue for dependency failures, and the 40 % stress
-test (5.3) that exercises many withdrawals through the real executor. **[PROPOSAL] not built:** durable per-account withdrawal queues, priorities for small
-retail withdrawals, and sharded chains (the real bottleneck).
+### 5.2 Spike of 10,000 withdrawals per minute [DESCRIPTION; protections IMPLEMENTED, throughput target NOT MET, priorities PROPOSED]
+10,000 per minute is about 167 postings per second. **This system does not achieve that.** Measured: roughly 23 postings/s on a developer laptop, because
+every posting takes the single global hash-chain lock (`docs/performance.md`, ADR-002). No benchmark in this repository shows 10,000 withdrawals per minute, and none
+is claimed. What follows describes how the ledger *behaves* under such a spike and how it would be extended to meet it, with each part tagged.
+
+**Queuing**
+* **[IMPLEMENTED] Bounded admission.** `POST /transactions` passes an in-process gate (`NOVAPAY_MAX_CONCURRENT_TRANSACTIONS`, default 20; a semaphore sized so two
+  connections per request can never exhaust the database pool). Excess requests wait for a slot instead of piling onto the database, so a spike lengthens
+  latency rather than causing lock storms or pool exhaustion. The wait is in memory per process and has no timeout or load shedding.
+* **[IMPLEMENTED] Durable queue for dependency failures only.** If the bank-transfer or gateway dependency is down (breaker open, A10.5), the request is stored in
+  `payment_retry_queue` and retried with back-off; after `NOVAPAY_GATEWAY_RETRY_MAX_ATTEMPTS` it moves to the `dead_letter_queue` with a CRITICAL alert. This is not a
+  general withdrawal queue: a request that reaches a healthy engine is processed or rejected, never parked.
+* **[PROPOSAL] Durable per-account withdrawal queue.** Accept the request, record it with its idempotency key (already unique per user), return 202 with a status
+  URL, and let a worker pool drain per-account FIFO queues. Per-account ordering keeps balance checks deterministic; different accounts drain in parallel.
+
+**Rate limiting**
+* **[IMPLEMENTED] Per-identity token bucket** (`rate_limit.py`): `NOVAPAY_RATE_LIMIT_PER_MINUTE` tokens refill continuously (default 3,000) with a burst allowance
+  (default 500). An empty bucket returns HTTP 429 `RATE_LIMITED` / `TXN_4290` with a `Retry-After` header (spec A10.1), health checks are exempt. It protects the ledger
+  from one noisy client; it is per process, so a multi-instance deployment needs a shared limiter.
+* **[IMPLEMENTED] Idempotent retries.** Clients that back off and retry with the same key never double-spend (A9), so shedding load with 429 is safe.
+* **[PROPOSAL] Global and per-merchant limits** in a shared store, plus a lower limit for new or unverified accounts.
+
+**Priority handling [PROPOSAL, not built]**
+Today every request is equal and admitted in arrival order. The proposed scheme uses separate queues by class, served by weighted fair queuing with a reserved share
+so no class starves:
+1. Critical operations (reversals, refunds, account-closure sweeps, regulator-ordered holds) are never queued behind withdrawals.
+2. Ordinary retail withdrawals up to the per-transaction limit.
+3. Large or bulk withdrawals are served after class 2 and are the first to be delayed or asked to retry when depth passes a threshold.
+Rules: aging (a waiting request gradually gains priority), a bounded depth per class with 429/503 and `Retry-After` beyond it, per-account FIFO inside every class,
+and the existing liquidity early-warning (5.4) raising an alert when the 1-hour outflow ratio breaches its threshold so Treasury can tighten limits.
+
+**What would be needed to reach the number [PROPOSAL]**
+The bottleneck is the global chain, not the queue. Per-shard hash chains (for example 16 shards by account hash, with a periodic cross-shard checkpoint that links the
+shard heads into one verifiable root) would let postings on different shards commit in parallel, together with batched commits and a connection pool sized for the
+worker count. Each change affects the immutability and verification design (ADR-002, ADR-009) and would need a new benchmark before any throughput could be stated.
+The nightly 40 % stress test (5.3) exercises many withdrawals through the real engine but at the measured rate.
 
 ### 5.3 Nightly liquidity stress test [IMPLEMENTED]
 `services/liquidity_stress.py` and `scripts/liquidity_stress.py`: withdraws a fraction (default 40 %) of every selected wallet's balance **through the real
