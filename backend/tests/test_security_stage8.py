@@ -182,7 +182,10 @@ def test_cors_allow_list_only():
 # ------------------------------------------------------------------- health
 
 def test_health_reports_database_partitions_and_last_verification(client):
-    client.get("/api/v1/trial-balance/reconciliation")                  # records a verification
+    # Only POST .../runs records a verification (the GET is read-only), so the test creates its own precondition
+    # instead of relying on another test file having run first.
+    recorded = client.post("/api/v1/trial-balance/reconciliation/runs", headers={"X-User-Id": "ADMIN_health_check"})
+    assert recorded.status_code == 201
     b = client.get("/api/v1/health").json()
     assert b["status"] == "ok" and b["database"]["status"] == "up"
     assert b["database"]["latency_ms"] >= 0
