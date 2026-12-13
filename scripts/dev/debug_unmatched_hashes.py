@@ -7,8 +7,8 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.database import SessionLocal
-from app.models.ledger import LedgerEntry, JournalTransaction
+from src.database import SessionLocal
+from src.models.ledger import LedgerEntry, JournalTransaction
 
 
 def legacy_normalize(value):

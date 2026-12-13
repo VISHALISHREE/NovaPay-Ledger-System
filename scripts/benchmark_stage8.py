@@ -23,7 +23,7 @@ import _cli_common as c
 c.require_database_url()
 from sqlalchemy import text  # noqa: E402
 
-from app.database import SessionLocal  # noqa: E402
+from src.database import SessionLocal  # noqa: E402
 
 
 def generate(a) -> int:
@@ -92,9 +92,9 @@ def timeit(fn, repeat):
 
 
 def queries(a) -> int:
-    from app.services import report_service as rs
-    from app.services.snapshot_service import create_snapshot
-    from app.services.trial_balance_service import generate_trial_balance
+    from src.services import report_service as rs
+    from src.services.snapshot_service import create_snapshot
+    from src.services.trial_balance_service import generate_trial_balance
 
     db = SessionLocal()
     try:

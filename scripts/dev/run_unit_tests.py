@@ -6,6 +6,6 @@ import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-env = {**os.environ, "PYTHONPATH": str(root / "backend")}
+env = {**os.environ, "PYTHONPATH": str(root)}
 env.setdefault("DATABASE_URL", "postgresql+psycopg://unit:unit@127.0.0.1:1/unit")   # never connected by these tests
-sys.exit(subprocess.call([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(root / "backend/tests/unit")], env=env, cwd=root / "backend"))
+sys.exit(subprocess.call([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(root / "tests/unit")], env=env, cwd=root))

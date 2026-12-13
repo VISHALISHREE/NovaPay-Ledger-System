@@ -4,7 +4,7 @@ Scope: Part B5 badge "Regulatory Champion" asks for compliance documentation wit
 obligation **that the specification itself cites** to the control that implements it, and says where the evidence is. It is an engineering
 mapping, **not legal advice**. Statutory rates, thresholds and limits change (for example the TCS threshold and rates under the Income-tax Act have
 been amended more than once), so every number below is a **configuration value that must be confirmed against the current law before use**
-(`backend/app/config.py`). Where a clause number is not given, the instrument is named without a guessed citation.
+(`src/config.py`). Where a clause number is not given, the instrument is named without a guessed citation.
 
 | # | Instrument (as cited by the specification) | Obligation | Control in this system | Evidence |
 |---|---|---|---|---|

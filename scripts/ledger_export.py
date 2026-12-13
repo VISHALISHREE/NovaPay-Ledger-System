@@ -28,7 +28,7 @@ def main(argv=None) -> int:
 
     if args.cmd == "verify":
         os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://unused/unused")     # imports only; no connection is made
-        from app.services import ledger_export
+        from src.services import ledger_export
         with open(args.path, encoding="utf-8") as f:
             bundle = json.load(f)
         key = os.environ.get(args.key_env) if args.key_env else None
@@ -39,9 +39,9 @@ def main(argv=None) -> int:
     if not os.getenv("DATABASE_URL"):
         print("ERROR: DATABASE_URL is not set.", file=sys.stderr)
         return 2
-    from app import config
-    from app.database import SessionLocal
-    from app.services import ledger_export
+    from src import config
+    from src.database import SessionLocal
+    from src.services import ledger_export
     db = SessionLocal()
     try:
         db.execute(__import__("sqlalchemy").text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))

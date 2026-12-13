@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: pip install ruff==0.6.9
-      - run: ruff check backend scripts   # rules and per-file ignores come from ruff.toml
+      - run: ruff check src tests scripts   # rules and per-file ignores come from ruff.toml
 
   commit-convention:
     runs-on: ubuntu-latest
@@ -63,22 +63,21 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://novapay:ci-only-password-not-a-secret@localhost:5432/novapay_test
       TZ: UTC
-      PYTHONPATH: backend
+      PYTHONPATH: .
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-      - run: pip install -r backend/requirements.txt -r backend/requirements-test.txt -r backend/requirements-parquet.txt
+      - run: pip install -r requirements.txt -r requirements-test.txt -r requirements-parquet.txt
       - name: Migrate a clean database, then again (idempotent), then seed
         run: |
           python scripts/migrate.py up --seed
           python scripts/migrate.py up
           python scripts/migrate.py status
       - name: Tests with coverage gate
-        working-directory: backend
-        run: python -m pytest tests -q --cov=app --cov-report=term-missing --cov-fail-under=80
+        run: python -m pytest tests -q --cov=src --cov-report=term-missing --cov-fail-under=80
       - name: Verify the hash chain written by the tests
         run: python scripts/verify_hashes.py
 

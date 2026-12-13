@@ -1,14 +1,14 @@
 # Project manifest (specification p.45: "package.json / pyproject.toml / pom.xml").
 #
-# AUTHORITATIVE DEPENDENCY SOURCE: the pinned files in backend/ - requirements.txt (runtime),
+# AUTHORITATIVE DEPENDENCY SOURCE: the pinned files in the repository root - requirements.txt (runtime),
 # requirements-test.txt (tests/load tools) and requirements-parquet.txt (optional cold export). The Dockerfile and CI install
 # those files directly, and this manifest reads the very same files (setuptools `dynamic`), so there is no second list that
 # could drift. Change a version in the requirements file only.
 #
-#   pip install -r backend/requirements.txt                # runtime
-#   pip install ".[test]"  (or: -r backend/requirements-test.txt)   # + pytest, httpx, pytest-cov
+#   pip install -r requirements.txt                # runtime
+#   pip install ".[test]"  (or: -r requirements-test.txt)   # + pytest, httpx, pytest-cov
 #   pip install ".[test,parquet]"                           # + optional pyarrow
-# The application itself is run from the repository (uvicorn app.main:app with PYTHONPATH=backend), not installed as a wheel.
+# The application itself is run from the repository (uvicorn src.main:app from the repository root), not installed as a wheel.
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -26,8 +26,8 @@ dynamic = ["dependencies", "optional-dependencies"]
 packages = []
 
 [tool.setuptools.dynamic]
-dependencies = { file = ["backend/requirements.txt"] }
+dependencies = { file = ["requirements.txt"] }
 
 [tool.setuptools.dynamic.optional-dependencies]
-test = { file = ["backend/requirements-test.txt"] }
-parquet = { file = ["backend/requirements-parquet.txt"] }
+test = { file = ["requirements-test.txt"] }
+parquet = { file = ["requirements-parquet.txt"] }

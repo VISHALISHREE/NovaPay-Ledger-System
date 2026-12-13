@@ -245,7 +245,7 @@ idempotency key and transaction/request logs agree. Scheduled in the stages that
 * **[Superseded by Phase 1: migration 027 gives new rows UUID v7] UUID v7: documented deviation.** Identifiers stay UUID v4 (`gen_random_uuid()`), account ids stay BIGINT. Historical ids are not rewritten.
 * **[Superseded by Phase 1: all seven states are persisted by migration 029] REVERSAL_PENDING: not applicable** (Decision 1).
 * **Parquet:** implemented (Stage 8) as an optional `--format parquet` on `archive_partition.py export-cold`, using the optional `pyarrow`
-  dependency (`backend/requirements-parquet.txt`, imported lazily; the application never requires it). CSV remains the default.
+  dependency (`requirements-parquet.txt`, imported lazily; the application never requires it). CSV remains the default.
   Object storage (S3/Athena) is still not provided: files are written to a local directory for the operator to copy off-site.
 
 ## Consequences

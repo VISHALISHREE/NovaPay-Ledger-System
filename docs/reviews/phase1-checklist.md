@@ -2,12 +2,12 @@
 
 Legend: DONE = implemented with evidence; PARTIAL = something exists, gap stated; MISSING = not in the repository.
 Written retrospectively, against the repository as it stands; it is not a record of what was reviewed on those days.
-Test names refer to `backend/tests/`.
+Test names refer to `tests/`.
 
 | Day | Deliverable / acceptance item | Status | Evidence / gap |
 |---|---|---|---|
-| 1 | Mandatory folder structure (`src/{config,models,services,controllers,...}`) | PARTIAL | Layout is `backend/app/{routes,services,models,utils}`, `migrations/`, `seeds/`, `scripts/`, `docs/` (deviation in `docs/submission-notes.md`); no `src/`, no `tests/unit|integration|load` split, no `docs/schema` until this remediation |
-| 1 | README, Dockerfile, docker-compose.yml, .env.example | DONE | root `README.md`, `backend/Dockerfile`, `docker-compose.yml`, `.env.example` (placeholders only; `.env` ignored) |
+| 1 | Mandatory folder structure (`src/{config,models,services,controllers,...}`) | PARTIAL | Layout is `src/{routes,services,models,utils}`, `migrations/`, `seeds/`, `scripts/`, `docs/` (deviation in `docs/submission-notes.md`); no `src/`, no `tests/unit|integration|load` split, no `docs/schema` until this remediation |
+| 1 | README, Dockerfile, docker-compose.yml, .env.example | DONE | root `README.md`, `Dockerfile`, `docker-compose.yml`, `.env.example` (placeholders only; `.env` ignored) |
 | 1 | PostgreSQL 15+ in Docker | DONE | `postgres:16` |
 | 1 | `migrations/001_create_accounts_table.sql` | DONE (renamed) | `001_create_accounts.sql` |
 | 1 | `seeds/chart_of_accounts.sql`, minimum 19 accounts | DONE (renamed) | `account_catalog` holds 24 rows in the test DB; seeded by `seeds/financial_accounts.sql` and `reference_data.sql` |

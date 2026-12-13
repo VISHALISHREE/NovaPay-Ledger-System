@@ -43,7 +43,7 @@ The export is a deterministic gzip CSV plus a manifest recording SHA-256 and row
 **Parquet (optional, A7.1 "compressed Parquet files").** Add `--format parquet` to `export-cold` (default stays `csv`):
 
 ```
-pip install -r backend/requirements-parquet.txt                 # optional; the application never imports pyarrow
+pip install -r requirements-parquet.txt                 # optional; the application never imports pyarrow
 python scripts/archive_partition.py export-cold 2018-03 --out-dir ./cold --as-of 2026-12-01 --format parquet
 python scripts/archive_partition.py verify-file ./cold/ledger_2018_03.parquet
 python scripts/archive_partition.py restore ./cold/ledger_2018_03.parquet [--dry-run]

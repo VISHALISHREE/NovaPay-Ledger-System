@@ -2,7 +2,7 @@
 
 **Status:** Accepted (written retrospectively in the final remediation. Git shows the stack, including `postgres:16`, the pinned
 packages and the Dockerfile, in the initial commit, unchanged since; the original selection rationale was not recorded, so the "Why" column
-and the alternatives below are a post-hoc justification, not minutes of a past decision). **Evidence:** `backend/requirements.txt`, `Dockerfile`, `docker-compose.yml`.
+and the alternatives below are a post-hoc justification, not minutes of a past decision). **Evidence:** `requirements.txt`, `Dockerfile`, `docker-compose.yml`.
 
 ## Context
 PDF Part A8/E1 asks for a justified stack: PostgreSQL 15+, a typed server language (Node 20+ / Python 3.11+ / Java 21+),
@@ -31,4 +31,4 @@ arithmetic, ACID multi-row writes, row locking and database-enforced invariants 
   dependency and could be removed.
 * The base image is pinned to `python:3.12-slim` (minor version), not to an exact patch or digest as PDF E1 suggests.
 * *(Phase 1 update, 2026-12-12: `.github/workflows/ci.yml`, `.pre-commit-config.yaml` and `.github/CONTRIBUTING.md` were added; the workflow has never been executed and `ruff` could not be run in the working environment.)* Originally: no linter, formatter or pre-commit hook is configured and there is no CI pipeline (PDF E2 recommends them). Open item until the workflow has run.
-* The repository layout differs from the PDF's mandatory tree (`backend/app` instead of `src/`); see `docs/submission-notes.md`.
+* The repository layout differs from the PDF's mandatory tree (`src/` exists, but `controllers/`, `middleware/`, `validators/` and `config/` are not separate packages; route handlers stay in `src/routes/`); see `docs/submission-notes.md`.

@@ -6,7 +6,7 @@ Source: `493556C_Ledger_System_Double_Entry_Accounting.pdf` (project code 493556
 was extracted from the PDF text and checked against the repository **as of this phase**, not against earlier reports. Status values:
 **COMPLETE** (implemented and evidenced), **PARTIAL** (a smaller form exists; the gap is stated), **MISSING**, **NOT VERIFIED**.
 "Mandatory" follows the PDF's wording ("must", "your implementation must", "required"); "Optional" is "recommended" / "optional".
-Test files are in `backend/tests/`; migrations in `migrations/`. All Phase 1 tests ran against an isolated database (see the completion report).
+Test files are in `tests/`; migrations in `migrations/`. All Phase 1 tests ran against an isolated database (see the completion report).
 
 ## Part A
 

@@ -5,8 +5,8 @@ import sys
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for candidate in (os.path.join(ROOT, "backend"), ROOT):
-    if os.path.isdir(os.path.join(candidate, "app")) and candidate not in sys.path:
+for candidate in (ROOT,):
+    if os.path.isdir(os.path.join(candidate, "src")) and candidate not in sys.path:
         sys.path.insert(0, candidate)
 
 

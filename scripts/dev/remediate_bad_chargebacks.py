@@ -9,9 +9,9 @@ Run:  python scripts/dev/remediate_bad_chargebacks.py   (needs DATABASE_URL)
 import sys
 from sqlalchemy import text
 
-sys.path.insert(0, "backend")
-from app.database import SessionLocal
-from app.services.reversal_service import reverse_transaction
+sys.path.insert(0, ".")
+from src.database import SessionLocal
+from src.services.reversal_service import reverse_transaction
 
 db = SessionLocal()
 try:

@@ -1,7 +1,7 @@
 # Crash-recovery evidence (P1 Step 2 Stage 7)
 
 What happens when a worker process dies in the middle of a transaction request, derived from the real transaction
-boundaries and measured with real operating-system process termination. Test code: `backend/tests/test_crash_recovery_p1.py`,
+boundaries and measured with real operating-system process termination. Test code: `tests/integration/test_crash_recovery_p1.py`,
 `crash_worker.py`, `crash_support.py`. Decision record: ADR-008 Decision 4. Numbers below are from the captured run
 (`NOVAPAY_CRASH_EVIDENCE_FILE`); every row is read through a fresh connection, so uncommitted work is correctly invisible.
 

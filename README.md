@@ -61,8 +61,8 @@ client / gateway -> [AuthMiddleware: header | jwt] -> routes -> executor -> hand
 
 | Layer | Location |
 |---|---|
-| HTTP routes, auth, middleware | `backend/app/routes/`, `backend/app/auth.py` |
-| Transaction handlers (23: 20 specified + grant, reversal, FX revaluation) | `backend/app/services/transactions/` |
+| HTTP routes, auth, middleware | `src/routes/`, `src/auth.py` |
+| Transaction handlers (23: 20 specified + grant, reversal, FX revaluation) | `src/services/transactions/` |
 | Posting, hash chain, idempotent executor and crash recovery | `ledger_service.py`, `transaction_executor.py` |
 | Audit, anomaly checks (14), trial balance, reports, snapshots | `audit_service.py`, `anomaly_service.py`, `trial_balance_service.py`, `report_service.py`, `snapshot_service.py` |
 | FX rates, exposure, report-only revaluation job | `fx_service.py`, `fx_revaluation_report.py` |
@@ -121,7 +121,7 @@ The other groups added in Phase 1 (transaction lifecycle, operations, loans, acc
 Posting requests accept `X-Idempotency-Key` (`:` is not allowed in client keys) and identify the caller with `X-User-Id` (header mode) or a bearer JWT (jwt mode). Errors use stable codes (`TXN_xxxx`).
 
 ## 6. Technology stack
-Python 3.12 - FastAPI - SQLAlchemy 2 (psycopg 3) - PostgreSQL 16 - Docker / Docker Compose - pytest, pytest-cov - optional `pyarrow` (Parquet cold export, `backend/requirements-parquet.txt`, installed in the Docker image). Rationale: ADR-001.
+Python 3.12 - FastAPI - SQLAlchemy 2 (psycopg 3) - PostgreSQL 16 - Docker / Docker Compose - pytest, pytest-cov - optional `pyarrow` (Parquet cold export, `requirements-parquet.txt`, installed in the Docker image). Rationale: ADR-001.
 
 ## 7. Docker setup and configuration
 Services in `docker-compose.yml`:
@@ -165,13 +165,13 @@ export COMPOSE_BAKE=false                                   # only if Docker Bak
 docker compose --profile test build tests
 docker compose --profile test run --no-deps --rm tests      # migrations + full suite + coverage against novapay_test
 ```
-Host run (PowerShell): set `DATABASE_URL=postgresql+psycopg://novapay:<password>@127.0.0.1:5434/novapay_test`, then `cd backend; python -m pytest tests -q`
+Host run (PowerShell): set `DATABASE_URL=postgresql+psycopg://novapay:<password>@127.0.0.1:5434/novapay_test`, then `python -m pytest tests -q` (from the repository root)
 (pyarrow-dependent Parquet tests need the Docker image; a handful of tests that need the docker CLI, git or the compose file are skipped on the host).
 Tests never touch the main `novapay` database. Stress/load tests are part of the suite; set `NOVAPAY_STRESS_REPORT=<file>` to capture timings.
 
-**Load tests (k6, Part E2):** `backend/tests/load/concurrent-withdrawal.js` (50 concurrent withdrawals: exactly 20 succeed), `concurrent-p2p.js` (20 concurrent transfers, no deadlock) and `migration-during-load.js` (continuous load while a migration is applied; `scripts/load/run-migration-under-k6.sh`). Seed wallets with `scripts/load_seed.py` (refuses the live `novapay` database), run with `docker run grafana/k6`; commands and measured results are in `docs/performance.md` section 3.2.
+**Load tests (k6, Part E2):** `tests/load/concurrent-withdrawal.js` (50 concurrent withdrawals: exactly 20 succeed), `concurrent-p2p.js` (20 concurrent transfers, no deadlock) and `migration-during-load.js` (continuous load while a migration is applied; `scripts/load/run-migration-under-k6.sh`). Seed wallets with `scripts/load_seed.py` (refuses the live `novapay` database), run with `docker run grafana/k6`; commands and measured results are in `docs/performance.md` section 3.2.
 
-**Lint and hooks:** `ruff check backend scripts` (rules in `ruff.toml`), `.pre-commit-config.yaml` (ruff, unit tests, Conventional Commits).
+**Lint and hooks:** `ruff check src tests scripts` (rules in `ruff.toml`), `.pre-commit-config.yaml` (ruff, unit tests, Conventional Commits).
 
 Measured results, command, timestamp, skipped tests and scope of the coverage report: `docs/coverage/README.md` (HTML report `docs/coverage/html/index.html`, data `docs/coverage/coverage.json`).
 Real process-kill crash-recovery evidence: `docs/crash-recovery-evidence.md`.

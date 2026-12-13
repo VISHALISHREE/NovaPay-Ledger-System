@@ -91,9 +91,9 @@ const SUPP_SECTIONS = [
 // "ref" = repository files that are only REFERENCED (code, tests, migrations, scripts, seeds, configuration,
 // machine-readable reports). Every path is checked for existence at build time; a missing path aborts the build.
 // --------------------------------------------------------------------------------------------------------------
-const T = (f) => ['integration', 'unit', 'load'].map((d) => `backend/tests/${d}/${f}`).find((p) => fs.existsSync(p)) || `backend/tests/${f}`;
-const S = (f) => `backend/app/services/${f}`;
-const X = (f) => `backend/app/services/transactions/${f}`;
+const T = (f) => ['integration', 'unit', 'load'].map((d) => `tests/${d}/${f}`).find((p) => fs.existsSync(p)) || `tests/${f}`;
+const S = (f) => `src/services/${f}`;
+const X = (f) => `src/services/transactions/${f}`;
 const EVIDENCE = [
   { day: '1', topic: 'Repository setup, Docker, Chart of Accounts',
     spec: 'Repo with README, Dockerfile, docker-compose.yml, .env.example; accounts migration; CoA seed; compose up migrates and seeds; ADR-001.',
@@ -104,7 +104,7 @@ const EVIDENCE = [
   { day: '2', topic: 'Ledger entry schema and hash chain',
     spec: 'ledger_entries with constraints; immutability triggers; SHA-256 chain function and tests; idempotency enforcement; incident 002.',
     pdf: ['docs/incident-responses/incident-002-duplicate-processing.md', 'docs/architecture/ADR-005-idempotency.md', 'docs/schema/schema.md'],
-    ref: ['migrations/002_create_ledger_entries.sql', 'migrations/003_create_immutability_triggers.sql', 'migrations/004_add_hash_chain_order.sql', 'migrations/005_add_ledger_idempotency_key.sql', 'backend/app/utils/hash_chain.py', T('test_hash_chain.py'), T('test_ledger_immutability_p1.py'), T('test_idempotency_p1.py')],
+    ref: ['migrations/002_create_ledger_entries.sql', 'migrations/003_create_immutability_triggers.sql', 'migrations/004_add_hash_chain_order.sql', 'migrations/005_add_ledger_idempotency_key.sql', 'src/utils/hash_chain.py', T('test_hash_chain.py'), T('test_ledger_immutability_p1.py'), T('test_idempotency_p1.py')],
     status: 'Done', note: 'hash_chain.py is the equivalent of the spec\'s src/utils/hash.js. UPDATE/DELETE rejection on the hot table has a dedicated test (added in a later stage).' },
   { day: '3', topic: 'Journal entry processing engine, first handlers',
     spec: 'Journal service with balance validation and atomic persist; deposit, withdrawal, P2P and fee-deduction handlers; tests for rejecting unbalanced entries.',
@@ -114,12 +114,12 @@ const EVIDENCE = [
   { day: '4', topic: 'Trial balance and balance derivation',
     spec: 'Trial balance service with correct sign handling; balance_snapshots migration; balance derivation; 100+ random transaction test; incident 004.',
     pdf: ['docs/incident-responses/incident-004-trial-balance-discrepancy.md', 'docs/reporting.md'],
-    ref: [S('trial_balance_service.py'), S('balance_service.py'), 'migrations/009_create_balance_snapshots.sql', 'backend/app/routes/reports.py', T('test_trial_balance.py')],
+    ref: [S('trial_balance_service.py'), S('balance_service.py'), 'migrations/009_create_balance_snapshots.sql', 'src/routes/reports.py', T('test_trial_balance.py')],
     status: 'Done', note: 'The random-transaction test uses 150 transactions. The snapshot migration is 009, not the spec\'s 004.' },
   { day: '5', topic: 'Transaction types 5-8, OpenAPI, audit logging',
     spec: 'Merchant QR/online, bill payment, interest accrual; OpenAPI 3.0; request logging middleware; Phase 1 checklist.',
     pdf: ['docs/api/openapi-notes.md', 'docs/api/endpoint-inventory.md', 'docs/reviews/phase1-checklist.md'],
-    ref: [X('merchant.py'), X('bill.py'), X('interest.py'), 'backend/app/audit_log.py', 'docs/api/openapi.yaml', T('test_transaction_types.py'), T('test_audit_stage6.py')],
+    ref: [X('merchant.py'), X('bill.py'), X('interest.py'), 'src/audit_log.py', 'docs/api/openapi.yaml', T('test_transaction_types.py'), T('test_audit_stage6.py')],
     status: 'Done', note: 'openapi.yaml (OpenAPI 3.0.3) is referenced, not embedded in the PDFs. It is a mechanical conversion of the generated 3.1 document; Swagger UI rendering was not checked (D7).' },
   { day: '6', topic: 'Multi-currency and exchange rates',
     spec: 'exchange_rate_snapshots; rate service with validity window; FX conversion type 15; sample rates; incident 006.',
@@ -149,12 +149,12 @@ const EVIDENCE = [
   { day: '11', topic: 'Audit trail verification and hash-chain integrity',
     spec: 'Chain verification service and endpoint; anomaly detection; tamper-detection test; verification CLI.',
     pdf: ['docs/architecture/audit.md', 'docs/api/audit-api.md', 'docs/incident-responses/ledger-integrity-failure.md'],
-    ref: [S('audit_service.py'), S('anomaly_service.py'), 'backend/app/routes/audit.py', 'scripts/verify_hashes.py', T('test_audit_service.py'), T('test_audit_stage6.py')],
+    ref: [S('audit_service.py'), S('anomaly_service.py'), 'src/routes/audit.py', 'scripts/verify_hashes.py', T('test_audit_service.py'), T('test_audit_stage6.py')],
     status: 'Done (partial heuristics)', note: 'Tamper detection reports the exact break position. Anomaly detection runs the original checks plus, since Phase 1, the large-round-amount, after-hours and unusual-account heuristics (review prompts, opt-in).' },
   { day: '12', topic: 'Reporting suite',
     spec: 'Statements with running balance, pagination and CSV; income statement; balance sheet; currency exposure; creator-metadata NOT NULL; incident 012.',
     pdf: ['docs/reporting.md', 'docs/incident-responses/incident-012-missing-metadata.md'],
-    ref: [S('report_service.py'), 'backend/app/routes/reports.py', 'backend/app/routes/accounts.py', T('test_reports_stage7.py'), T('test_statement_paging_stage8.py'), T('test_created_by_p1.py'), 'migrations/002_create_ledger_entries.sql'],
+    ref: [S('report_service.py'), 'src/routes/reports.py', 'src/routes/accounts.py', T('test_reports_stage7.py'), T('test_statement_paging_stage8.py'), T('test_created_by_p1.py'), 'migrations/002_create_ledger_entries.sql'],
     status: 'Done', note: 'Phase 1 added the Reversal Summary report and the external reconciliation report (the external statement is supplied by the caller; no live bank feed).' },
   { day: '13', topic: 'Partitioning, retention and archival',
     spec: 'Native range partitioning of ledger_entries; partition management and archive scripts; retention ADR; Parquet cold tier.',
@@ -179,7 +179,7 @@ const EVIDENCE = [
   { day: 'Phase 1', topic: 'Parts A and B completion (2026-12-12)',
     spec: 'Specification Parts A and B mandatory items: resilience, reports, UUID v7, partitioning, remittance, settlement, closure, CI.',
     pdf: ['docs/compliance/phase1-matrix.md', 'docs/part-b-scenarios.md', 'docs/architecture/ADR-009-live-ledger-partitioning.md', 'docs/architecture/ADR-010-resilience-and-degradation.md', 'docs/compliance/regulatory-mapping.md'],
-    ref: ['migrations/027_uuid_v7_defaults.sql', 'migrations/030_partition_ledger_entries.sql', 'migrations/034_contra_account_types.sql', 'backend/app/rate_limit.py', 'backend/app/integrations.py', 'backend/app/services/retry_queue.py', 'backend/app/services/reversal_report.py', 'backend/app/services/external_reconciliation.py', 'backend/tests/test_resilience_phase1.py', 'backend/tests/test_partitioning_phase1.py', 'backend/tests/test_partb_scenarios_phase1.py', 'scripts/load_100_users.py', '.github/workflows/ci.yml'],
+    ref: ['migrations/027_uuid_v7_defaults.sql', 'migrations/030_partition_ledger_entries.sql', 'migrations/034_contra_account_types.sql', 'src/rate_limit.py', 'src/integrations.py', 'src/services/retry_queue.py', 'src/services/reversal_report.py', 'src/services/external_reconciliation.py', 'tests/integration/test_resilience_phase1.py', 'tests/integration/test_partitioning_phase1.py', 'tests/integration/test_partb_scenarios_phase1.py', 'scripts/load_100_users.py', '.github/workflows/ci.yml'],
     status: 'Partly done: see matrix', note: '886 passed, 0 failed, 8 skipped; 95% coverage; hash chain VERIFIED over 22,227 entries; OpenAPI 3.0.3 with 58 paths. NOT met: the Speed Demon target (p99 7,108 ms at 100 users). The CI workflow is written but has never been executed. The payment gateway, bank-transfer API and FX provider are simulated. S3 / Athena is unavailable. Migrations 021-034 are not applied to the main novapay database. These PDFs have not been regenerated for Phase 1.' },
 ];
 
@@ -188,11 +188,11 @@ const setRow = (day, patch) => Object.assign(EVIDENCE.find((r) => r.day === day)
 const PH3 = 'Phase 3 (2026-12-12), clean copy of the working tree: 974 passed, 0 failed, 8 skipped, 95.21% line coverage of app/, 37 migrations, hash chain VERIFIED over 22,455 entries';
 setRow('1', { note: 'Files are named differently from the spec (001_create_accounts.sql, seeds/financial_accounts.sql); layout deviation D5. Phase 3: `docker compose up --build` from a clean copy of the working tree migrated all 37 files, seeded and started healthy (health reports schema_migrations_applied 37); the earlier 2026-12-11/12 clean-clone run (27 migrations) is kept as history.' });
 setRow('5', { note: 'openapi.yaml (OpenAPI 3.0.3, 69 paths) is referenced, not embedded in the PDFs. It validates with swagger-parser (0 errors) and, checked in Phase 3, renders in Swagger UI (swagger-ui-dist in headless Edge: 72 operations, 13 tags, 0 errors; docs/api/swagger-ui-render.png). Mechanical conversion of the generated 3.1 document plus hand-written transaction schemas (D7).' });
-setRow('7', { ref: [...EVIDENCE.find((r) => r.day === '7').ref, 'backend/tests/load/concurrent-withdrawal.js', 'backend/tests/load/concurrent-p2p.js', 'backend/tests/load/common.js', 'scripts/load_seed.py', 'docs/benchmarks/k6_phase3.json'],
-  note: 'Pytest: test_50_concurrent_withdrawals_exactly_20_succeed and test_20_concurrent_p2p_to_one_receiver_and_ring_without_deadlock (test_stress_stage8.py). Phase 3 added the k6 scripts the specification names (backend/tests/load/): 50 concurrent withdrawals gave 20 x 201, 30 x INSUFFICIENT_BALANCE, 0 other and a final balance of exactly 0; 20 concurrent P2P transfers gave 20 x 201 with both balances restored. Isolated database only.' });
+setRow('7', { ref: [...EVIDENCE.find((r) => r.day === '7').ref, 'tests/load/concurrent-withdrawal.js', 'tests/load/concurrent-p2p.js', 'tests/load/common.js', 'scripts/load_seed.py', 'docs/benchmarks/k6_phase3.json'],
+  note: 'Pytest: test_50_concurrent_withdrawals_exactly_20_succeed and test_20_concurrent_p2p_to_one_receiver_and_ring_without_deadlock (test_stress_stage8.py). Phase 3 added the k6 scripts the specification names (tests/load/): 50 concurrent withdrawals gave 20 x 201, 30 x INSUFFICIENT_BALANCE, 0 other and a final balance of exactly 0; 20 concurrent P2P transfers gave 20 x 201 with both balances restored. Isolated database only.' });
 setRow('10', { note: PH3 + ' (docs/coverage/README.md; HTML and JSON exports regenerated). The phase 2 review and the release report quote older figures and are marked historical.' });
 setRow('13', { note: 'Migration 030 (ADR-009) converts ledger_entries to native monthly range partitioning, tested on a populated database with rollback; it is NOT applied to the main novapay database (still at 020). Detach is implemented and tested for COLD (7 years or older), exported months only (data kept as a table); hot and warm months are deliberately refused because detaching them would break derived balances and chain verification. Export and detach are two commands (export-cold, then manage_partitions detach). Cold export is gzip CSV or optional Parquet on local disk; there is no S3 / Athena object store.' });
-setRow('14', { status: 'Done', ref: [...EVIDENCE.find((r) => r.day === '14').ref, 'migrations/035_balance_confirmations.sql', 'migrations/036_journal_source_channel.sql', 'backend/tests/load/migration-during-load.js', 'scripts/load/run-migration-under-k6.sh', 'docs/benchmarks/zero_downtime_add_column_phase2.json', 'docs/benchmarks/k6_phase3.json'],
+setRow('14', { status: 'Done', ref: [...EVIDENCE.find((r) => r.day === '14').ref, 'migrations/035_balance_confirmations.sql', 'migrations/036_journal_source_channel.sql', 'tests/load/migration-during-load.js', 'scripts/load/run-migration-under-k6.sh', 'docs/benchmarks/zero_downtime_add_column_phase2.json', 'docs/benchmarks/k6_phase3.json'],
   note: 'All 37 migration files (001-036 plus 001a) apply cleanly in sequence on an isolated database (clean-copy run) and 035/036 were applied to a populated disposable database with the ledger hash digest unchanged, rollback and re-apply verified. Day 14 acceptance is demonstrated: migration 036 (nullable ADD COLUMN on journal_transactions) was applied under continuous load with 0 failed requests of 1,755 (Python load script) and 0 failed of 1,100 (k6 migration-during-load.js). Limits: one run each on a small database; the index migration 020 run is also kept.' });
 setRow('15', { status: 'Done except author and owner actions', note: PH3 + '. Clean-copy `docker compose up` and `docker compose --profile test run tests` passed. Not done: the author\'s personal AI-acknowledgement declaration, the repository commit/remote/transfer (no remote exists), and a GitHub Actions run of the CI workflow. The copy was of the uncommitted tree and should be repeated from a real clone after the owner commits.' });
 setRow('P1/P2', { note: 'Migrations 021-036 are applied to isolated/test databases only; the main novapay database is still at 020. The scheduler jobs are opt-in; the nightly FX revaluation posting job exists but is opt-in.' });

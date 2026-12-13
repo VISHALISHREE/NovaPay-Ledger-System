@@ -19,7 +19,7 @@ import _cli_common as c
 c.require_database_url()
 from sqlalchemy import text  # noqa: E402
 
-from app.database import SessionLocal  # noqa: E402
+from src.database import SessionLocal  # noqa: E402
 
 
 def main(argv=None) -> int:

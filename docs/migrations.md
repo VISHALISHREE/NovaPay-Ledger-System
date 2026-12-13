@@ -99,4 +99,4 @@ conversion) are *not* online and must use expand/contract: add new -> dual write
   schemas (columns, indexes, triggers, constraints) with the long-lived database. Stage 8 result (historical):
   19 migrations applied in order; second `up` applies nothing; schema identical (1363 objects) after 019.
 * Existing databases: `status` then `up`; never `down -v`, never drop a database.
-* `backend/tests/test_migrations_stage8.py`: static checks (ordering, rollback notes, no destructive ledger DDL, checksums) always run; the clean-build test runs when the docker CLI is present.
+* `tests/integration/test_migrations_stage8.py`: static checks (ordering, rollback notes, no destructive ledger DDL, checksums) always run; the clean-build test runs when the docker CLI is present.

@@ -22,16 +22,16 @@ import sys
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for candidate in (os.path.join(ROOT, "backend"), ROOT):  # host / container
-    if os.path.isdir(os.path.join(candidate, "app")) and candidate not in sys.path:
+for candidate in (ROOT,):  # host / container
+    if os.path.isdir(os.path.join(candidate, "src")) and candidate not in sys.path:
         sys.path.insert(0, candidate)
 
 
 def verify(db, as_of=None, journal_sample=25) -> dict:
     """Run the trial-balance verification on an open session. Returns the structured result (see `status`)."""
 
-    from app.services.anomaly_service import CHECKS, _run
-    from app.services.trial_balance_service import generate_trial_balance
+    from src.services.anomaly_service import CHECKS, _run
+    from src.services.trial_balance_service import generate_trial_balance
 
     as_of = as_of or datetime.now(timezone.utc)
     report = generate_trial_balance(db, as_of=as_of)
@@ -63,9 +63,9 @@ def main(argv=None) -> int:
     try:
         from sqlalchemy import text
 
-        from app.database import SessionLocal
-        from app.errors import ApiError
-        from app.services.trial_balance_service import parse_as_of
+        from src.database import SessionLocal
+        from src.errors import ApiError
+        from src.services.trial_balance_service import parse_as_of
 
         try:
             as_of = parse_as_of(args.as_of)

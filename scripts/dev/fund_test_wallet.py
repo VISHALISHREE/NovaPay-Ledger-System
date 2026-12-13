@@ -1,7 +1,7 @@
 from decimal import Decimal
 
-from app.database import SessionLocal
-from app.services.ledger_service import post_transaction
+from src.database import SessionLocal
+from src.services.ledger_service import post_transaction
 
 
 db = SessionLocal()

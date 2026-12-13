@@ -7,8 +7,8 @@ from collections import Counter
 
 from sqlalchemy import select
 
-from app.database import SessionLocal
-from app.models.ledger import LedgerEntry
+from src.database import SessionLocal
+from src.models.ledger import LedgerEntry
 
 
 def legacy_normalize(value):

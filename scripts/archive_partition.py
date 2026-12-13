@@ -7,7 +7,7 @@
     python scripts/archive_partition.py verify-file DIR/ledger_YYYY_MM.csv.gz   (or .parquet)
     python scripts/archive_partition.py restore  DIR/ledger_YYYY_MM.csv.gz [--dry-run]   (or .parquet)
 
-CSV is the default. --format parquet needs the optional pyarrow package (backend/requirements-parquet.txt);
+CSV is the default. --format parquet needs the optional pyarrow package (requirements-parquet.txt);
 without it the command is refused (exit 1) before anything is written.
 
 --as-of simulates the clock to exercise the retention policy (hot 90d, warm 7y,
@@ -38,8 +38,8 @@ def main(argv=None) -> int:
         from _cli_common import ROOT  # noqa: F401  (sets sys.path)
         import os
         os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://unused/unused")
-        from app.errors import ApiError
-        from app.services.archive_service import verify_cold_file
+        from src.errors import ApiError
+        from src.services.archive_service import verify_cold_file
         try:
             res = verify_cold_file(args.path)
         except ApiError as exc:
@@ -49,9 +49,9 @@ def main(argv=None) -> int:
         return 0 if res["status"] == "VERIFIED" else 1
 
     require_database_url()
-    from app.database import SessionLocal
-    from app.errors import ApiError
-    from app.services import archive_service as svc
+    from src.database import SessionLocal
+    from src.errors import ApiError
+    from src.services import archive_service as svc
 
     db = SessionLocal()
     actor = "SYSTEM:archive-cli"

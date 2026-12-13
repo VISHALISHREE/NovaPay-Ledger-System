@@ -3,7 +3,7 @@
 
     python scripts/load_100_users.py [--users 100] [--seconds 20] [--port 18010] [--json out.json]
 
-Starts `uvicorn app.main:app` as a subprocess against DATABASE_URL (use a disposable test database), creates one funded wallet pair per
+Starts `uvicorn src.main:app` as a subprocess against DATABASE_URL (use a disposable test database), creates one funded wallet pair per
 simulated user, then every user posts transactions back-to-back (P2P transfers, 1 in 5 a balance read) for the duration. Reports
 throughput and latency p50 / p95 / p99 for POST /transactions and compares p99 with the badge threshold (100 ms). Exit code 0 always:
 this is a measurement, not a test; the numbers are written to docs/performance.md by hand.
@@ -40,9 +40,9 @@ def main():
     p.add_argument("--json")
     a = p.parse_args()
     require_database_url()
-    env = {**os.environ, "NOVAPAY_RATE_LIMIT_PER_MINUTE": "0", "PYTHONPATH": str(ROOT / "backend")}
-    server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(a.port), "--log-level", "warning"],
-                              cwd=str(ROOT / "backend"), env=env)
+    env = {**os.environ, "NOVAPAY_RATE_LIMIT_PER_MINUTE": "0", "PYTHONPATH": str(ROOT)}
+    server = subprocess.Popen([sys.executable, "-m", "uvicorn", "src.main:app", "--port", str(a.port), "--log-level", "warning"],
+                              cwd=str(ROOT), env=env)
     base = f"http://127.0.0.1:{a.port}/api/v1"
     try:
         for _ in range(60):
@@ -58,9 +58,9 @@ def main():
                 owner = f"LOAD_{uuid.uuid4().hex[:10]}"
                 ids = []
                 for _ in range(2):
-                    sys.path.insert(0, str(ROOT / "backend"))
+                    sys.path.insert(0, str(ROOT))
                     from sqlalchemy import text
-                    from app.database import SessionLocal
+                    from src.database import SessionLocal
                     db = SessionLocal()
                     try:
                         cat = db.execute(text("SELECT id FROM account_catalog WHERE account_code='1001'")).scalar_one()

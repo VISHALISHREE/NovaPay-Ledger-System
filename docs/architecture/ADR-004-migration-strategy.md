@@ -1,7 +1,7 @@
 # ADR-004: Schema migration strategy
 
 **Status:** Accepted (written retrospectively). Evidence: `scripts/migrate.py`, `docs/migrations.md`,
-`backend/tests/test_migrations_stage8.py`, `docs/benchmarks/zero_downtime_demo.json`.
+`tests/integration/test_migrations_stage8.py`, `docs/benchmarks/zero_downtime_demo.json`.
 
 ## Context
 Incident card 14 (a 4-hour outage for a schema change) and PDF Day 14 require versioned migrations, at least 5-7 of them,

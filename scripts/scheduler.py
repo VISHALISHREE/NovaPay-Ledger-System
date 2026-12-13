@@ -41,10 +41,10 @@ def main(argv=None) -> int:
     require_database_url()
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    from app import config
-    from app.database import SessionLocal
-    from app.services import scheduler_service as svc
-    import app.services.scheduled_jobs  # noqa: F401  (registers the jobs)
+    from src import config
+    from src.database import SessionLocal
+    from src.services import scheduler_service as svc
+    import src.services.scheduled_jobs  # noqa: F401  (registers the jobs)
     from sqlalchemy import text
 
     if args.cmd == "jobs":

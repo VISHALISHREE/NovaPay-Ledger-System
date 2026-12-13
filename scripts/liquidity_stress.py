@@ -33,8 +33,8 @@ def main(argv=None) -> int:
     if not args.confirmed or dbname == "novapay":
         print(json.dumps({"refused": True, "reason": "needs --i-know-this-posts-withdrawals and a database other than 'novapay'"}))
         return 2
-    from app.database import SessionLocal
-    from app.services import liquidity_stress
+    from src.database import SessionLocal
+    from src.services import liquidity_stress
     report = liquidity_stress.run(SessionLocal, Decimal(args.fraction), args.currency.upper(), None, args.workers,
                                   not args.no_hash_chain)
     print(json.dumps(report, indent=2, default=str))

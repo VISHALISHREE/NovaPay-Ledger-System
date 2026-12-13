@@ -7,7 +7,7 @@ Every answer is tagged so implemented behaviour is never confused with design in
 * **[PROPOSAL]** a design argument only. **Nothing tagged PROPOSAL is built or tested.**
 
 > **Phase 2 (2026-12-12):** this file was rewritten against the code. Where the PDF asks for application functionality, it is now built and tested
-> (new tests are `backend/tests/test_part_c_*_phase2.py`); text that still says PROPOSAL really is unbuilt. Test results are in `docs/compliance/phase2-matrix.md`.
+> (new tests are `tests/test_part_c_*_phase2.py`); text that still says PROPOSAL really is unbuilt. Test results are in `docs/compliance/phase2-matrix.md`.
 
 Facts about the real companies come from the PDF's case descriptions; they were not independently researched.
 

@@ -15,8 +15,8 @@ import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for candidate in (os.path.join(ROOT, "backend"), ROOT):  # host / container
-    if os.path.isdir(os.path.join(candidate, "app")) and candidate not in sys.path:
+for candidate in (ROOT,):  # host / container
+    if os.path.isdir(os.path.join(candidate, "src")) and candidate not in sys.path:
         sys.path.insert(0, candidate)
 
 
@@ -34,10 +34,10 @@ def main(argv=None) -> int:
     try:
         from sqlalchemy import text
 
-        from app.database import SessionLocal
-        from app.errors import ApiError
-        from app.routes.audit import _parse_bound
-        from app.services.audit_service import verify_chain
+        from src.database import SessionLocal
+        from src.errors import ApiError
+        from src.routes.audit import _parse_bound
+        from src.services.audit_service import verify_chain
 
         start = _parse_bound(args.start_date, "start_date", False)
         end = _parse_bound(args.end_date, "end_date", True)

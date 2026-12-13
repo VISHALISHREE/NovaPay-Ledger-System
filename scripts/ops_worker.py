@@ -27,14 +27,14 @@ def main(argv=None) -> int:
     require_database_url()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
-    from app.services import ops_jobs
+    from src.services import ops_jobs
 
     if args.command == "once":
         print(json.dumps(ops_jobs.run_cycle(), default=str))
         return 0
     if args.command == "scan":
-        from app.database import SessionLocal
-        from app.services import quarantine_service
+        from src.database import SessionLocal
+        from src.services import quarantine_service
         db = SessionLocal()
         try:
             print(json.dumps(quarantine_service.scan_and_quarantine(db, "SYSTEM:ops-worker"), default=str))

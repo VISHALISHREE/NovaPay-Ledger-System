@@ -29,7 +29,7 @@ production readiness: see sections 6 and 7.
 | Suite on a migration-built clean DB | 336 passed (one real-data test deselected) earlier in this stage |
 | Coverage caveat | measured in Docker only (host pip has an SSL problem) |
 
-Test files: 20 (`backend/tests/`), including 30 archival, 28 security, 6 stress scenarios, gapless-chain, statement-paging and migration tests. Mutation checks were run for archive verification, gap acknowledgement, chain allocation and statement paging (each mutation was caught).
+Test files: 20 (`tests/`), including 30 archival, 28 security, 6 stress scenarios, gapless-chain, statement-paging and migration tests. Mutation checks were run for archive verification, gap acknowledgement, chain allocation and statement paging (each mutation was caught).
 
 ## 2. Database integrity (final state of `novapay_test`, read-only, application services)
 | Check | Result |

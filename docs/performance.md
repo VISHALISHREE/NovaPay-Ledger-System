@@ -4,7 +4,7 @@ All numbers below were measured on one developer machine (Windows 11, Docker Des
 container, API and load generator on the host). They show relative improvements and failure behaviour,
 **not production capacity**. Raw data: `docs/benchmarks/`.
 
-## 1. Stress tests (`backend/tests/test_stress_stage8.py`, real threads, full HTTP stack)
+## 1. Stress tests (`tests/load/test_stress_stage8.py`, real threads, full HTTP stack)
 
 After every scenario the same battery runs: no 5xx, full hash-chain verification, balanced trial balance,
 clean snapshot reconciliation, balance sheet A = L + E, anomaly report CLEAN, ADR-006 invariant (2001 liability =
@@ -99,13 +99,13 @@ arbitrary schema change is online. The Python test-suite equivalent of the conti
 ### 3.2 Phase 3: k6 load tests (Part E2 "k6 / Artillery / Locust - required for Day 7 and Day 14")
 
 Before Phase 3 the project had thread-based pytest tests and stdlib scripts but none of the tools the specification names. Phase 3 added k6 scripts in
-`backend/tests/load/` (`common.js`, `concurrent-withdrawal.js`, `concurrent-p2p.js`, `migration-during-load.js`), `scripts/load_seed.py` (creates funded
+`tests/load/` (`common.js`, `concurrent-withdrawal.js`, `concurrent-p2p.js`, `migration-during-load.js`), `scripts/load_seed.py` (creates funded
 wallets, refuses a database named `novapay`) and `scripts/load/run-migration-under-k6.sh`. All runs: `grafana/k6` in Docker against uvicorn on the host and an
 **isolated** PostgreSQL 16 container (`np-p1-db`); raw results in `docs/benchmarks/k6_phase3.json`.
 
 ```bash
 python scripts/load_seed.py seed.json --wallets 1 --balance 10000          # withdrawal; use --wallets 2 --balance 5000 for p2p
-docker run --rm -v <seed dir>:/seed -v <repo>/backend/tests/load:/load -e BASE_URL=http://host.docker.internal:8199 -e SEED=/seed/seed.json \
+docker run --rm -v <seed dir>:/seed -v <repo>/tests/load:/load -e BASE_URL=http://host.docker.internal:8199 -e SEED=/seed/seed.json \
     grafana/k6 run /load/concurrent-withdrawal.js          # or concurrent-p2p.js
 ```
 

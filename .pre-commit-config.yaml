@@ -12,7 +12,7 @@ repos:
         entry: python scripts/dev/run_unit_tests.py
         language: system
         pass_filenames: false
-        files: ^(backend|scripts)/.*\.py$
+        files: ^(src|tests|scripts)/.*\.py$
   - repo: https://github.com/compilerla/conventional-pre-commit
     rev: v3.4.0
     hooks:

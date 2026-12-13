@@ -5,7 +5,7 @@
 set -euo pipefail
 case "${DATABASE_URL:?}" in */novapay|*/novapay\?*) echo "REFUSED: live database" >&2; exit 2;; esac
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-docker run --rm -v "${SEED_DIR:?}:/seed" -v "$ROOT/backend/tests/load:/load" \
+docker run --rm -v "${SEED_DIR:?}:/seed" -v "$ROOT/tests/load:/load" \
   -e BASE_URL="${BASE_URL_FOR_K6:?}" -e SEED=/seed/seed.json -e DURATION="${DURATION:-40s}" \
   grafana/k6 run --summary-export=/seed/k6-summary.json /load/migration-during-load.js &
 K6=$!

@@ -1,6 +1,6 @@
 
-from app.database import SessionLocal
-from app.services.audit_service import verify_ledger_integrity
+from src.database import SessionLocal
+from src.services.audit_service import verify_ledger_integrity
 
 db = SessionLocal()
 

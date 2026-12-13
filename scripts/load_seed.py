@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Create funded customer wallets for the k6 load tests (backend/tests/load/*.js) and write them as JSON.
+"""Create funded customer wallets for the k6 load tests (tests/load/*.js) and write them as JSON.
 
     python scripts/load_seed.py OUT.json --wallets 2 --balance 10000
 
@@ -29,8 +29,8 @@ def main() -> int:
         return 2
     from sqlalchemy import text
 
-    from app.database import SessionLocal
-    from app.services.ledger_service import post_transaction
+    from src.database import SessionLocal
+    from src.services.ledger_service import post_transaction
 
     db = SessionLocal()
     out = []

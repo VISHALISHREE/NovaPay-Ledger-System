@@ -14,7 +14,7 @@ All figures below come from the single full run described here; `coverage.json` 
   `test_credentials_release.py:37` docker CLI not available; `:82` and `:121` not a git checkout; `:99` `.env.example` not in the build context; `:114` compose file not in the build context;
   `test_fx_report_job_p1.py:441` and `test_scheduled_jobs_p1.py:499` `docker-compose.yml` not in the build context; `test_migrations_stage8.py:68` docker CLI not available.
   They were not re-run on the host for this report.
-* **Scope:** coverage of `app/` only. Scripts under `scripts/` (migrate, scheduler CLI, archive CLI, verifiers) are exercised by tests (including subprocess tests) but are **not measured**. Branch coverage was not enabled. The Parquet tests run only in Docker (the image installs `pyarrow` from `backend/requirements-parquet.txt`).
+* **Scope:** coverage of `app/` only. Scripts under `scripts/` (migrate, scheduler CLI, archive CLI, verifiers) are exercised by tests (including subprocess tests) but are **not measured**. Branch coverage was not enabled. The Parquet tests run only in Docker (the image installs `pyarrow` from `requirements-parquet.txt`).
 * **Files:** `coverage.json` (machine-readable), `html/index.html` (browsable report).
 * The tests ran against `novapay_test` and added rows to it (normal for this suite); the main `novapay` database was not touched.
 * `html/`: coverage.py writes a `.gitignore` (`*`) into the report folder; it was removed so the HTML is committed.

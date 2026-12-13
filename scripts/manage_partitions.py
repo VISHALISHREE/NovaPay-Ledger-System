@@ -28,9 +28,9 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
     require_database_url()
 
-    from app.database import SessionLocal
-    from app.errors import ApiError
-    from app.services import archive_service as svc
+    from src.database import SessionLocal
+    from src.errors import ApiError
+    from src.services import archive_service as svc
 
     as_of = parse_as_of(getattr(args, "as_of", None))
     db = SessionLocal()

@@ -4,10 +4,10 @@
 
 | Component | File | Role |
 |-----------|------|------|
-| Chain verifier | `backend/app/services/audit_service.py` | `check_chain_entries` (pure), `verify_chain` (streaming, date-aware), `verify_ledger_integrity` (original, kept) |
-| Anomaly detector | `backend/app/services/anomaly_service.py` | Deterministic SQL checks, read-only |
-| Audit API | `backend/app/routes/audit.py` | `GET /api/v1/audit/verify`, `GET /api/v1/audit/anomalies` (admin only) |
-| Activity log | `backend/app/audit_log.py` | One structured JSON line per request on logger `novapay.audit` |
+| Chain verifier | `src/services/audit_service.py` | `check_chain_entries` (pure), `verify_chain` (streaming, date-aware), `verify_ledger_integrity` (original, kept) |
+| Anomaly detector | `src/services/anomaly_service.py` | Deterministic SQL checks, read-only |
+| Audit API | `src/routes/audit.py` | `GET /api/v1/audit/verify`, `GET /api/v1/audit/anomalies` (admin only) |
+| Activity log | `src/audit_log.py` | One structured JSON line per request on logger `novapay.audit` |
 | CLI | `scripts/verify_hashes.py` | Read-only verification, exit codes 0/1/2 |
 
 ## Hash chain recap

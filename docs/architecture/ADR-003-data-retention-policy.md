@@ -1,6 +1,6 @@
 # ADR-003: Ledger partitioning, retention tiers and archival
 
-Status: accepted (Stage 8). Evidence: `backend/tests/test_archival_stage8.py` (30 tests),
+Status: accepted (Stage 8). Evidence: `tests/integration/test_archival_stage8.py` (30 tests),
 migrations 013-014, `scripts/manage_partitions.py`, `scripts/archive_partition.py`.
 
 ## 1. Gap analysis (state found at the start of Stage 8)

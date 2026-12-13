@@ -18,10 +18,10 @@ NOT NULL on `created_by` plus application-level enforcement.
   `journal_transactions.request_id` (migration 015), giving a second trace from entry to request.
 
 ## Evidence
-`migrations/002_create_ledger_entries.sql` (NOT NULL), `backend/app/services/ledger_service.py` (validation),
+`migrations/002_create_ledger_entries.sql` (NOT NULL), `src/services/ledger_service.py` (validation),
 `test_authorization_release.py` (identity handling), `test_audit_stage6.py` (middleware logging tests).
 
 ## Honest gaps
-* *(Historical: when first written, no dedicated test existed.)* `backend/tests/test_created_by_p1.py` now proves that a missing, empty, whitespace-only or over-long `created_by` is rejected with nothing written, and that a direct INSERT with NULL is rejected by the database on both `ledger_entries` and `journal_transactions`.
+* *(Historical: when first written, no dedicated test existed.)* `tests/integration/test_created_by_p1.py` now proves that a missing, empty, whitespace-only or over-long `created_by` is rejected with nothing written, and that a direct INSERT with NULL is rejected by the database on both `ledger_entries` and `journal_transactions`.
 * In the structured request log the `actor` field is read from the raw `X-User-Id` header, not from the verified token
   identity (`audit_log.py`), so in JWT mode it can differ from `created_by`.
