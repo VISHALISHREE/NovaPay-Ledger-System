@@ -91,7 +91,7 @@ const SUPP_SECTIONS = [
 // "ref" = repository files that are only REFERENCED (code, tests, migrations, scripts, seeds, configuration,
 // machine-readable reports). Every path is checked for existence at build time; a missing path aborts the build.
 // --------------------------------------------------------------------------------------------------------------
-const T = (f) => `backend/tests/${f}`;
+const T = (f) => ['integration', 'unit', 'load'].map((d) => `backend/tests/${d}/${f}`).find((p) => fs.existsSync(p)) || `backend/tests/${f}`;
 const S = (f) => `backend/app/services/${f}`;
 const X = (f) => `backend/app/services/transactions/${f}`;
 const EVIDENCE = [

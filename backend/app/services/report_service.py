@@ -180,7 +180,7 @@ def _entry_json(r, opening):
 # Page-local variant of _STATEMENT_SQL (Stage 8). The full-range window above costs O(entries in
 # range) for every page; here only the requested page is read (ordered index scan + LIMIT) and the
 # running total of the rows BEFORE the page is summed separately (O(offset), index-only). The result
-# must equal _STATEMENT_SQL row for row - tests/test_statement_paging_stage8.py proves that.
+# must equal _STATEMENT_SQL row for row - tests/integration/test_statement_paging_stage8.py proves that.
 _STATEMENT_FILTER = """
     FROM ledger_entries l JOIN journal_transactions j USING (journal_id)
     WHERE l.account_id = :a AND j.status = 'POSTED'

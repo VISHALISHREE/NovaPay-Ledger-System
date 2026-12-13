@@ -31,13 +31,13 @@ from sqlalchemy import text
 
 from app.database import SessionLocal
 from tests.conftest import new_key
-from tests.test_api_transactions import (
+from tests.integration.test_api_transactions import (
     assert_balanced, balance, card_body, deposit_body, p2p_body, post,
     withdraw_body,
 )
-from tests.test_fx import convert, put_rate
-from tests.test_refunds import pay, refund
-from tests.test_transaction_types import (
+from tests.integration.test_fx import convert, put_rate
+from tests.integration.test_refunds import pay, refund
+from tests.integration.test_transaction_types import (
     ADMIN, accrual, bill, cb, closure, disburse, err_type, grant,
     make_biller, make_campaign, online, payout, qr, tx,
 )
