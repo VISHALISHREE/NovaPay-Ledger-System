@@ -1,4 +1,5 @@
 # NovaPay Ledger System
+[![CI](https://github.com/VISHALISHREE/NovaPay-Ledger-System/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/VISHALISHREE/NovaPay-Ledger-System/actions/workflows/ci.yml)
 
 A double-entry accounting ledger for a payments platform: immutable, SHA-256 hash-chained ledger entries,
 20 specified transaction types (plus grant, reversal and FX revaluation), multi-currency FX, refunds and
